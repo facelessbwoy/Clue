@@ -418,4 +418,274 @@ describe('Phase 3 Lifecycle & Resource Management Corrections', () => {
     assert.equal(moduleDisposeCount, 1);
     assert.equal(containerDisposeCount, 1);
   });
+
+  it('13. Missing dependency in ModuleManager.start() transitions manager to failed and preserves ClueError', async () => {
+    const registry = new ModuleRegistry();
+    const container = new Container();
+    const eventBus = new EventBus();
+    const manager = new ModuleManager(registry, container, eventBus);
+
+    let initCalled = false;
+    let activateCalled = false;
+
+    const mod = createDummyModule('mod-missing-dep', ['non-existent-dep'], {
+      init: () => {
+        initCalled = true;
+      },
+      activate: () => {
+        activateCalled = true;
+      },
+    });
+
+    await manager.registerModule(mod);
+
+    await assert.rejects(
+      async () => manager.start(),
+      (err: unknown) =>
+        err instanceof ClueError &&
+        err.code === ErrorCode.MODULE_NOT_FOUND &&
+        err.message.includes('non-existent-dep')
+    );
+
+    assert.equal(manager.getState(), 'failed');
+    assert.equal(initCalled, false);
+    assert.equal(activateCalled, false);
+
+    // Calling stop() after failed dependency resolution must remain safe
+    await manager.stop();
+    assert.equal(manager.getState(), 'stopped');
+  });
+
+  it('14. Circular dependency in ModuleManager.start() transitions manager to failed and preserves ClueError', async () => {
+    const registry = new ModuleRegistry();
+    const container = new Container();
+    const eventBus = new EventBus();
+    const manager = new ModuleManager(registry, container, eventBus);
+
+    let lifecycleRan = false;
+
+    const modA = createDummyModule('cycle-a', ['cycle-b'], {
+      init: () => {
+        lifecycleRan = true;
+      },
+    });
+    const modB = createDummyModule('cycle-b', ['cycle-a'], {
+      init: () => {
+        lifecycleRan = true;
+      },
+    });
+
+    await manager.registerModule(modA);
+    await manager.registerModule(modB);
+
+    await assert.rejects(
+      async () => manager.start(),
+      (err: unknown) =>
+        err instanceof ClueError &&
+        err.code === ErrorCode.CONTRACT_VIOLATION &&
+        err.message.includes('Circular module dependency detected')
+    );
+
+    assert.equal(manager.getState(), 'failed');
+    assert.equal(lifecycleRan, false);
+
+    // Calling stop() after circular dependency failure must remain safe
+    await manager.stop();
+    assert.equal(manager.getState(), 'stopped');
+  });
+
+  it('15. Init rollback preserves original error, captures secondary cleanup failures, marks failed state, and cleans remaining modules', async () => {
+    const registry = new ModuleRegistry();
+    const container = new Container();
+    const eventBus = new EventBus();
+    const manager = new ModuleManager(registry, container, eventBus);
+
+    let mod1Disposed = false;
+
+    const mod1 = createDummyModule('mod-1', [], {
+      dispose: () => {
+        mod1Disposed = true;
+      },
+    });
+
+    const mod2 = createDummyModule('mod-2', ['mod-1'], {
+      dispose: () => {
+        throw new Error('Secondary dispose failure in mod-2');
+      },
+    });
+
+    const mod3 = createDummyModule('mod-3', ['mod-2'], {
+      init: () => {
+        throw new Error('Primary init failure in mod-3');
+      },
+      dispose: () => {
+        throw new Error('Best-effort dispose failure in mod-3');
+      },
+    });
+
+    await manager.registerModule(mod1);
+    await manager.registerModule(mod2);
+    await manager.registerModule(mod3);
+
+    let caughtError: unknown;
+    try {
+      await manager.start();
+    } catch (err) {
+      caughtError = err;
+    }
+
+    assert.ok(caughtError instanceof ClueError);
+    assert.equal(caughtError.code, ErrorCode.INITIALIZATION_FAILED);
+    assert.ok(caughtError.message.includes('Primary init failure in mod-3'));
+    assert.ok(caughtError.cause instanceof Error);
+    assert.equal(caughtError.cause.message, 'Primary init failure in mod-3');
+
+    // Inspect structured cleanup failures attached to details
+    const detailsFailures = caughtError.details?.cleanupFailures as ReadonlyArray<{
+      moduleId: string;
+      operation: string;
+      message: string;
+    }>;
+    assert.ok(Array.isArray(detailsFailures));
+    assert.equal(detailsFailures.length, 2);
+    assert.equal(detailsFailures[0]?.moduleId, 'mod-3');
+    assert.equal(detailsFailures[0]?.operation, 'dispose');
+    assert.equal(detailsFailures[0]?.message, 'Best-effort dispose failure in mod-3');
+    assert.equal(detailsFailures[1]?.moduleId, 'mod-2');
+    assert.equal(detailsFailures[1]?.operation, 'dispose');
+    assert.equal(detailsFailures[1]?.message, 'Secondary dispose failure in mod-2');
+
+    // Inspect manager's collected cleanup failures
+    assert.equal(manager.getCleanupFailures().length, 2);
+
+    // Module with failed cleanup enters 'failed', while remaining module receives cleanup
+    assert.equal(manager.getModuleState('mod-3'), 'failed');
+    assert.equal(manager.getModuleState('mod-2'), 'failed');
+    assert.equal(mod1Disposed, true);
+    assert.equal(manager.getModuleState('mod-1'), 'disposed');
+    assert.equal(manager.getState(), 'failed');
+  });
+
+  it('16. Activation rollback captures secondary deactivation/disposal failures without masking activation error', async () => {
+    const registry = new ModuleRegistry();
+    const container = new Container();
+    const eventBus = new EventBus();
+    const manager = new ModuleManager(registry, container, eventBus);
+
+    let mod1Disposed = false;
+    let mod2Disposed = false;
+
+    const mod1 = createDummyModule('mod-1', [], {
+      dispose: () => {
+        mod1Disposed = true;
+      },
+    });
+
+    const mod2 = createDummyModule('mod-2', ['mod-1'], {
+      deactivate: () => {
+        throw new Error('Deactivate failed on mod-2');
+      },
+      dispose: () => {
+        mod2Disposed = true;
+      },
+    });
+
+    const mod3 = createDummyModule('mod-3', ['mod-2'], {
+      activate: () => {
+        throw new Error('Primary activation failure in mod-3');
+      },
+    });
+
+    await manager.registerModule(mod1);
+    await manager.registerModule(mod2);
+    await manager.registerModule(mod3);
+
+    let caughtError: unknown;
+    try {
+      await manager.start();
+    } catch (err) {
+      caughtError = err;
+    }
+
+    assert.ok(caughtError instanceof ClueError);
+    assert.equal(caughtError.code, ErrorCode.INITIALIZATION_FAILED);
+    assert.ok(caughtError.message.includes('Primary activation failure in mod-3'));
+
+    const detailsFailures = caughtError.details?.cleanupFailures as ReadonlyArray<{
+      moduleId: string;
+      operation: string;
+      message: string;
+    }>;
+    assert.equal(detailsFailures.length, 1);
+    assert.equal(detailsFailures[0]?.moduleId, 'mod-2');
+    assert.equal(detailsFailures[0]?.operation, 'deactivate');
+    assert.equal(detailsFailures[0]?.message, 'Deactivate failed on mod-2');
+
+    // mod-2 still gets disposed, remains in 'failed' state due to failed deactivation, and mod-1 is disposed
+    assert.equal(mod2Disposed, true);
+    assert.equal(manager.getModuleState('mod-2'), 'failed');
+    assert.equal(mod1Disposed, true);
+    assert.equal(manager.getModuleState('mod-1'), 'disposed');
+  });
+
+  it('17. Shutdown continues remaining cleanup and preserves structured failures when deactivate/dispose throws', async () => {
+    const registry = new ModuleRegistry();
+    const container = new Container();
+    const eventBus = new EventBus();
+    const manager = new ModuleManager(registry, container, eventBus);
+
+    let mod1Deactivated = false;
+    let mod1Disposed = false;
+    let mod2Disposed = false;
+
+    const mod1 = createDummyModule('mod-1', [], {
+      deactivate: () => {
+        mod1Deactivated = true;
+      },
+      dispose: () => {
+        mod1Disposed = true;
+      },
+    });
+
+    const mod2 = createDummyModule('mod-2', ['mod-1'], {
+      deactivate: () => {
+        throw new Error('Shutdown deactivate failure on mod-2');
+      },
+      dispose: () => {
+        mod2Disposed = true;
+        throw new Error('Shutdown dispose failure on mod-2');
+      },
+    });
+
+    await manager.registerModule(mod1);
+    await manager.registerModule(mod2);
+    await manager.start();
+
+    let stopError: unknown;
+    try {
+      await manager.stop();
+    } catch (err) {
+      stopError = err;
+    }
+
+    assert.ok(stopError instanceof ClueError);
+    assert.equal(stopError.code, ErrorCode.SHUTDOWN_FAILED);
+
+    const failures = stopError.details?.cleanupFailures as ReadonlyArray<{
+      moduleId: string;
+      operation: string;
+      message: string;
+    }>;
+    assert.equal(failures.length, 2);
+    assert.equal(failures[0]?.operation, 'deactivate');
+    assert.equal(failures[1]?.operation, 'dispose');
+
+    assert.equal(mod1Deactivated, true);
+    assert.equal(mod1Disposed, true);
+    assert.equal(mod2Disposed, true);
+    assert.equal(manager.getModuleState('mod-1'), 'disposed');
+    assert.equal(manager.getModuleState('mod-2'), 'failed');
+    assert.equal(manager.getState(), 'failed');
+    assert.equal(manager.getCleanupFailures().length, 2);
+  });
 });

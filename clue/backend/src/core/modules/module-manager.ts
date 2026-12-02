@@ -2,13 +2,16 @@
  * Central module manager coordinating registration, resolution, and lifecycle operations.
  */
 
-import type { ModuleId } from '@clue/shared';
+import { ClueError, ErrorCode, type ModuleId } from '@clue/shared';
 import type { IContainer } from '../container/container.js';
 import type { IEventBus } from '../events/event-bus.js';
 import { NoOpLogger, type ILogger } from '../logging/logger.js';
 import type { ModuleRegistry } from '../registry/registry.js';
 import { DependencyResolver } from './dependency-resolver.js';
-import { ModuleLifecycleManager } from './lifecycle-manager.js';
+import {
+  ModuleLifecycleManager,
+  type ModuleCleanupFailure,
+} from './lifecycle-manager.js';
 import type { IClueModule, ModuleContext, ModuleLifecycleState } from './module-contract.js';
 
 export type ModuleManagerState =
@@ -68,20 +71,19 @@ export class ModuleManager {
     return this.orderedModules;
   }
 
+  getCleanupFailures(): ReadonlyArray<ModuleCleanupFailure> {
+    return this.lifecycleManager.getCleanupFailures();
+  }
+
   async start(): Promise<void> {
     if (this.state === 'started') {
       return;
     }
 
     this.state = 'starting';
+    this.orderedModules = [];
 
     const allModules = Array.from(this.modules.values());
-
-    // 1. Resolve deterministic dependency order and detect cycles/missing deps
-    this.orderedModules = DependencyResolver.resolveOrder(allModules);
-    this.logger.info(
-      `Resolved startup order for ${this.orderedModules.length} module(s): [${this.orderedModules.map((m) => m.metadata.id).join(', ')}]`
-    );
 
     const contextFactory = (mod: IClueModule): ModuleContext => ({
       container: this.container,
@@ -91,6 +93,12 @@ export class ModuleManager {
     });
 
     try {
+      // 1. Resolve deterministic dependency order and detect cycles/missing deps
+      this.orderedModules = DependencyResolver.resolveOrder(allModules);
+      this.logger.info(
+        `Resolved startup order for ${this.orderedModules.length} module(s): [${this.orderedModules.map((m) => m.metadata.id).join(', ')}]`
+      );
+
       // 2. Initialize in dependency order (with auto-rollback on failure)
       await this.lifecycleManager.initialize(this.orderedModules, contextFactory);
 
@@ -138,10 +146,13 @@ export class ModuleManager {
 
     try {
       // 1. Deactivate in reverse dependency order (skips un-activated modules)
-      await this.lifecycleManager.deactivate(this.orderedModules, contextFactory);
+      const deactivateFailures = await this.lifecycleManager.deactivate(
+        this.orderedModules,
+        contextFactory
+      );
 
       // 2. Dispose in reverse dependency order (skips un-initialized or already disposed modules)
-      await this.lifecycleManager.dispose(this.orderedModules);
+      const disposeFailures = await this.lifecycleManager.dispose(this.orderedModules);
 
       for (const mod of this.orderedModules) {
         try {
@@ -149,6 +160,26 @@ export class ModuleManager {
         } catch {
           // Ignore if module was not registered
         }
+      }
+
+      const allFailures = [...deactivateFailures, ...disposeFailures];
+      if (allFailures.length > 0) {
+        throw new ClueError({
+          code: ErrorCode.SHUTDOWN_FAILED,
+          category: 'lifecycle',
+          message: `Module shutdown encountered ${allFailures.length} cleanup failure(s)`,
+          details: {
+            cleanupFailures: allFailures.map(
+              ({ moduleId, operation, message, errorCode, timestamp }) => ({
+                moduleId,
+                operation,
+                message,
+                ...(errorCode !== undefined ? { errorCode } : {}),
+                timestamp,
+              })
+            ),
+          },
+        });
       }
 
       this.state = 'stopped';

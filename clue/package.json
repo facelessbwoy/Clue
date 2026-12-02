@@ -1,0 +1,24 @@
+{
+  "name": "clue",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "CLUE - Modular AI Agent Platform",
+  "workspaces": [
+    "shared",
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "dev": "tsx index.ts",
+    "build": "tsc -b",
+    "type-check": "tsc -b",
+    "test": "node --test 'tests/**/*.test.ts' 'backend/dist/tests/**/*.test.js'",
+    "clean": "rm -rf dist shared/dist backend/dist frontend/dist tsconfig.tsbuildinfo shared/tsconfig.tsbuildinfo backend/tsconfig.tsbuildinfo frontend/tsconfig.tsbuildinfo"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "tsx": "^4.21.0",
+    "typescript": "^5.8.2"
+  }
+}

@@ -18,9 +18,17 @@ export class ModuleLifecycleManager {
     return this.states.get(moduleId) ?? 'uninitialized';
   }
 
+  setModuleState(moduleId: string, state: ModuleLifecycleState): void {
+    this.states.set(moduleId, state);
+  }
+
   /**
    * Initializes modules in dependency order.
-   * On failure, rolls back previously initialized modules in reverse order.
+   * On failure:
+   * 1. Attempts best-effort cleanup of the failing module.
+   * 2. Rolls back previously initialized modules in reverse dependency order.
+   * 3. Never disposes modules that have not entered initialization.
+   * 4. Preserves the original initialization error.
    */
   async initialize(
     orderedModules: ReadonlyArray<IClueModule>,
@@ -40,10 +48,19 @@ export class ModuleLifecycleManager {
         this.states.set(id, 'initialized');
         initializedModules.push(mod);
       } catch (error) {
-        this.states.set(id, 'failed');
         this.logger?.error(`Initialization failed for module '${id}' - starting rollback`, error);
 
-        // Roll back already initialized modules in reverse order
+        // 1. Best-effort cleanup of the partially initialized failing module
+        try {
+          if (mod.dispose) {
+            await mod.dispose();
+          }
+        } catch (cleanupErr) {
+          this.logger?.error(`Error disposing partially initialized module '${id}'`, cleanupErr);
+        }
+        this.states.set(id, 'failed');
+
+        // 2. Roll back previously initialized modules in reverse dependency order
         await this.rollbackInitialized(initializedModules);
 
         throw new ClueError({
@@ -59,7 +76,12 @@ export class ModuleLifecycleManager {
 
   /**
    * Activates initialized modules in dependency order.
-   * On failure, rolls back activated modules (deactivate) and initialized modules (dispose) in reverse order.
+   * On failure:
+   * 1. Identifies the failing module and attempts cleanup on it.
+   * 2. Deactivates successfully activated modules in reverse activation order.
+   * 3. Disposes initialized modules in reverse initialization order.
+   * 4. Never touches uninitialized modules.
+   * 5. Preserves the original activation error.
    */
   async activate(
     orderedModules: ReadonlyArray<IClueModule>,
@@ -79,13 +101,36 @@ export class ModuleLifecycleManager {
         this.states.set(id, 'active');
         activatedModules.push(mod);
       } catch (error) {
-        this.states.set(id, 'failed');
         this.logger?.error(`Activation failed for module '${id}' - starting rollback`, error);
 
-        // Roll back activated modules
+        // 1. Attempt cleanup of the partially activated module
+        try {
+          if (mod.deactivate) {
+            await mod.deactivate(contextFactory(mod));
+          }
+        } catch (deactErr) {
+          this.logger?.error(`Error deactivating partially activated module '${id}'`, deactErr);
+        }
+        try {
+          if (mod.dispose) {
+            await mod.dispose();
+          }
+        } catch (dispErr) {
+          this.logger?.error(`Error disposing failing module '${id}'`, dispErr);
+        }
+        this.states.set(id, 'failed');
+
+        // 2. Deactivate successfully activated modules in reverse activation order
         await this.rollbackActivated(activatedModules, contextFactory);
-        // Roll back all initialized modules
-        await this.rollbackInitialized(orderedModules);
+
+        // 3. Dispose initialized modules (only those that actually entered/completed initialization)
+        const initializedToDispose = orderedModules.filter((m) => {
+          if (m === mod) return false; // already disposed above
+          const st = this.states.get(m.metadata.id);
+          return st === 'initialized' || st === 'deactivated';
+        });
+
+        await this.rollbackInitialized(initializedToDispose);
 
         throw new ClueError({
           code: ErrorCode.INITIALIZATION_FAILED,
@@ -100,6 +145,7 @@ export class ModuleLifecycleManager {
 
   /**
    * Deactivates modules in reverse dependency order.
+   * Only modules in 'active' state are deactivated.
    */
   async deactivate(
     orderedModules: ReadonlyArray<IClueModule>,
@@ -132,12 +178,19 @@ export class ModuleLifecycleManager {
 
   /**
    * Disposes modules in reverse dependency order.
+   * Modules that were never initialized or are already disposed are skipped (prevents double-disposal).
    */
   async dispose(orderedModules: ReadonlyArray<IClueModule>): Promise<void> {
     const reversed = [...orderedModules].reverse();
 
     for (const mod of reversed) {
       const id = mod.metadata.id;
+      const currentState = this.states.get(id);
+
+      if (!currentState || currentState === 'uninitialized' || currentState === 'disposed') {
+        continue;
+      }
+
       this.logger?.debug(`Disposing module '${id}'`);
 
       try {

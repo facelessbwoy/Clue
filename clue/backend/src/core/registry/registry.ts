@@ -59,14 +59,22 @@ export class ModuleRegistry implements ModuleRegistryContract {
     return this.registrations.has(id);
   }
 
-  updateStatus(id: ModuleId, status: ModuleRegistration['status']): void {
+  updateStatus(id: ModuleId, status: ModuleRegistration['status']): boolean {
     const existing = this.registrations.get(id);
-    if (existing) {
-      this.registrations.set(id, {
-        ...existing,
-        status,
+    if (!existing) {
+      throw new ClueError({
+        code: ErrorCode.MODULE_NOT_FOUND,
+        category: 'contract',
+        message: `Cannot update status for module '${id}': not found in registry`,
+        details: { moduleId: id, targetStatus: status },
       });
     }
+
+    this.registrations.set(id, {
+      ...existing,
+      status,
+    });
+    return true;
   }
 
   clear(): void {

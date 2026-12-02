@@ -177,3 +177,16 @@ export class Logger implements ILogger {
     }
   }
 }
+
+/**
+ * A type-safe NoOpLogger for environments or modules where logging is omitted or mocked.
+ */
+export class NoOpLogger implements ILogger {
+  debug(_message: string, _details?: Record<string, unknown>, _correlationId?: string): void {}
+  info(_message: string, _details?: Record<string, unknown>, _correlationId?: string): void {}
+  warn(_message: string, _details?: Record<string, unknown>, _correlationId?: string): void {}
+  error(_message: string, _error?: unknown, _details?: Record<string, unknown>, _correlationId?: string): void {}
+  child(_component: string, _correlationId?: string): ILogger {
+    return this;
+  }
+}

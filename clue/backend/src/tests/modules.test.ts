@@ -158,8 +158,8 @@ describe('Module Management & Dependency Resolution', () => {
         err instanceof ClueError && (err as ClueError).code === ErrorCode.INITIALIZATION_FAILED
     );
 
-    // Verify mod-a was rolled back and disposed
-    assert.deepEqual(executionLog, ['init:mod-a', 'init:mod-b-failing', 'dispose:mod-a']);
+    // Verify failing mod-b receives best-effort cleanup, and mod-a was rolled back in reverse order
+    assert.deepEqual(executionLog, ['init:mod-a', 'init:mod-b-failing', 'dispose:mod-b', 'dispose:mod-a']);
     assert.equal(manager.getModuleState('mod-a'), 'disposed');
     assert.equal(manager.getModuleState('mod-b'), 'failed');
   });

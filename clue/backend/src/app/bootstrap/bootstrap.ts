@@ -52,7 +52,21 @@ export function createApplicationHost(options: BootstrapOptions = {}): Applicati
   });
 
   const rootLogger = LoggerFactory.create('clue-backend', config.logLevel);
-  const container = options.customContainer ?? new Container();
+  const container =
+    options.customContainer ??
+    new Container((failure) => {
+      rootLogger.error(
+        `Container disposal failure on service '${failure.token ?? 'unknown'}'`,
+        failure.error,
+        {
+          token: failure.token,
+          instanceType:
+            typeof failure.instance === 'object' && failure.instance !== null
+              ? failure.instance.constructor.name
+              : String(failure.instance),
+        }
+      );
+    });
 
   // Register foundational singletons
   container.registerInstance(BackendTokens.Config, config);
@@ -90,15 +104,18 @@ export function createApplicationHost(options: BootstrapOptions = {}): Applicati
   const moduleManager = container.resolve(BackendTokens.ModuleManager);
   const eventBus = container.resolve(BackendTokens.EventBus);
 
-  // Register shutdown hooks in appropriate order
-  shutdownManager.addHook(async () => {
-    rootLogger.info('Stopping modules...');
-    await moduleManager.stop();
-  });
-
+  // Register shutdown hooks:
+  // ShutdownManager executes hooks in LIFO (last-in, first-out) order.
+  // 1. Register container disposal FIRST so it executes LAST in LIFO.
   shutdownManager.addHook(async () => {
     rootLogger.info('Disposing DI container...');
     await container.dispose();
+  });
+
+  // 2. Register module stop SECOND so it executes FIRST in LIFO (modules stop before DI disposal).
+  shutdownManager.addHook(async () => {
+    rootLogger.info('Stopping modules...');
+    await moduleManager.stop();
   });
 
   // Attach OS process signals if requested

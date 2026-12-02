@@ -31,3 +31,12 @@ export interface ServiceRegistration<T, C> {
   readonly factory?: ServiceFactory<T, C> | undefined;
   readonly instance?: T | undefined;
 }
+
+export interface DisposalFailure {
+  readonly token?: string | undefined;
+  readonly instance: unknown;
+  readonly error: unknown;
+  readonly timestamp: number;
+}
+
+export type DisposalErrorReporter = (failure: DisposalFailure) => void;

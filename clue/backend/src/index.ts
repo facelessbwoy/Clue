@@ -102,6 +102,3 @@ export * from './api/index.js';
 
 // Provider contract (not provider implementations or Codex wire contracts).
 export * from './providers/index.js';
-
-// Codex app-server transport remains backend-internal to @clue/shared and the frontend.
-export * from './codex/index.js';

@@ -55,6 +55,29 @@ describe('Provider runtime', () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
+  it('exposes only manifest-authorized environment variables to each provider config resolver', async () => {
+    const root = temp();
+    const state = globalThis as typeof globalThis & { clueProviderEnvironment?: string[] };
+    try {
+      const directory = copyAcme(root);
+      writeFileSync(join(directory, 'config.js'), `export function resolveConfig(env) { globalThis.clueProviderEnvironment = Object.keys(env).sort(); return { apiKey: env.ACME_API_KEY }; }`);
+      const runtime = new ProviderRuntime({ directory: root, env: {
+        ACME_API_KEY: secret,
+        NVIDIA_NIM_API_KEY: 'nvidia-secret-must-not-cross',
+        OPENAI_API_KEY: 'openai-secret-must-not-cross',
+        PATH: '/usr/bin',
+      } });
+      await runtime.start();
+      assert.deepEqual(state.clueProviderEnvironment, ['ACME_API_KEY']);
+      assert.equal(runtime.isAvailable('acme'), true);
+      assertSafe(runtime.list());
+      await runtime.dispose();
+    } finally {
+      delete state.clueProviderEnvironment;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('confines direct loads to immediate provider directories under the configured root', async () => {
     const root = temp();
     const outside = temp();

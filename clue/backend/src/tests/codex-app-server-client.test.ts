@@ -86,7 +86,7 @@ class FakeCodexProcess extends EventEmitter {
 
 function createClient(
   child: FakeCodexProcess,
-  options: { readonly env?: NodeJS.ProcessEnv; readonly openAiApiKey?: string; readonly onSpawn?: (options: SpawnOptions) => void } = {}
+  options: { readonly env?: NodeJS.ProcessEnv; readonly onSpawn?: (options: SpawnOptions) => void } = {}
 ): CodexAppServerClient {
   const spawnProcess: CodexSpawnFactory = (_command, _args, spawnOptions) => {
     options.onSpawn?.(spawnOptions);
@@ -97,7 +97,6 @@ function createClient(
     cwd: '/workspace',
     codexHome: '/tmp/clue-codex-user-1',
     env: options.env ?? {},
-    openAiApiKey: options.openAiApiKey,
     spawnProcess,
     requestTimeoutMs: 100,
   });
@@ -150,7 +149,7 @@ describe('Codex app-server JSONL client', () => {
     await client.stop();
   });
 
-  it('does not inherit unrelated provider credentials into the Codex process', async () => {
+  it('does not inherit provider or ambient API credentials into the Codex process', async () => {
     const child = new FakeCodexProcess();
     let spawnedOptions: SpawnOptions | undefined;
     const client = createClient(child, {
@@ -160,17 +159,49 @@ describe('Codex app-server JSONL client', () => {
         OPENAI_API_KEY: 'ambient-key',
         NVIDIA_NIM_API_KEY: 'must-not-cross-process-boundary',
       },
-      openAiApiKey: 'explicit-openai-key',
       onSpawn: (options) => { spawnedOptions = options; },
     });
 
     await client.start();
     const env = spawnedOptions?.env as NodeJS.ProcessEnv;
     assert.equal(env.CODEX_HOME, '/tmp/clue-codex-user-1');
-    assert.equal(env.OPENAI_API_KEY, 'explicit-openai-key');
+    assert.equal(env.OPENAI_API_KEY, undefined);
     assert.equal(env.NVIDIA_NIM_API_KEY, undefined);
     assert.equal(spawnedOptions?.shell, false);
 
+    await client.stop();
+  });
+
+  it('converts rejected async server-request handlers into a protocol error', async () => {
+    const child = new FakeCodexProcess();
+    const client = createClient(child);
+    await client.start();
+
+    client.onServerRequest(async () => {
+      await Promise.resolve();
+      throw new Error('private handler detail');
+    });
+
+    await client.request('simulate/server-request', {});
+    await new Promise((resolve) => setImmediate(resolve));
+    const response = child.received.find((message) => message.id === 'server-request-1' && 'error' in message);
+    assert.ok(response);
+    assert.deepEqual(response.error, {
+      code: -32603,
+      message: 'CLUE failed to handle the Codex server request.',
+    });
+    assert.equal(JSON.stringify(response).includes('private handler detail'), false);
+
+    await client.stop();
+  });
+
+  it('rejects invalid shutdown timeout values', async () => {
+    const child = new FakeCodexProcess();
+    const client = createClient(child);
+    await client.start();
+    await assert.rejects(client.stop(-1), (error: unknown) =>
+      error instanceof CodexAppServerTransportError && error.kind === 'invalid_configuration'
+    );
     await client.stop();
   });
 

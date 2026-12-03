@@ -79,8 +79,6 @@ export interface CodexAppServerClientOptions {
   readonly executable?: string;
   readonly args?: readonly string[];
   readonly env?: NodeJS.ProcessEnv;
-  /** Explicit per-principal API key; ambient process credentials are never inherited. */
-  readonly openAiApiKey?: string;
   readonly requestTimeoutMs?: number;
   readonly maxFrameBytes?: number;
   readonly spawnProcess?: CodexSpawnFactory;
@@ -120,8 +118,7 @@ const CODEX_ENV_ALLOWLIST = [
  */
 export function buildCodexProcessEnvironment(
   source: NodeJS.ProcessEnv,
-  codexHome: string,
-  openAiApiKey?: string
+  codexHome: string
 ): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {};
   for (const key of CODEX_ENV_ALLOWLIST) {
@@ -129,7 +126,6 @@ export function buildCodexProcessEnvironment(
     if (value !== undefined) environment[key] = value;
   }
   environment.CODEX_HOME = codexHome;
-  if (openAiApiKey) environment.OPENAI_API_KEY = openAiApiKey;
   return environment;
 }
 
@@ -142,6 +138,8 @@ export function buildCodexProcessEnvironment(
 export class CodexAppServerClient {
   private readonly events = new EventEmitter();
   private readonly pending = new Map<JsonRpcCorrelationId, PendingRequest>();
+  private readonly respondedServerRequests = new Set<JsonRpcCorrelationId>();
+  private serverRequestHandler: ((request: CodexServerRequest) => void | Promise<void>) | undefined;
   private readonly executable: string;
   private readonly args: string[];
   private readonly environment: NodeJS.ProcessEnv;
@@ -167,7 +165,7 @@ export class CodexAppServerClient {
 
     this.executable = options.executable ?? 'codex';
     this.args = [...(options.args ?? ['app-server', '--listen', 'stdio://'])];
-    this.environment = buildCodexProcessEnvironment(options.env ?? process.env, options.codexHome, options.openAiApiKey);
+    this.environment = buildCodexProcessEnvironment(options.env ?? process.env, options.codexHome);
     this.spawnProcess = options.spawnProcess ?? (spawn as unknown as CodexSpawnFactory);
     this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
     this.maxFrameBytes = options.maxFrameBytes ?? 8 * 1024 * 1024;
@@ -247,9 +245,14 @@ export class CodexAppServerClient {
     return () => this.events.off('notification', listener);
   }
 
-  onServerRequest(listener: (request: CodexServerRequest) => void): () => void {
-    this.events.on('serverRequest', listener);
-    return () => this.events.off('serverRequest', listener);
+  onServerRequest(listener: (request: CodexServerRequest) => void | Promise<void>): () => void {
+    if (this.serverRequestHandler) {
+      throw new CodexAppServerTransportError('invalid_configuration', 'Only one Codex server-request handler may be registered.');
+    }
+    this.serverRequestHandler = listener;
+    return () => {
+      if (this.serverRequestHandler === listener) this.serverRequestHandler = undefined;
+    };
   }
 
   onExit(listener: (exit: { readonly code: number | null; readonly signal: NodeJS.Signals | null }) => void): () => void {
@@ -308,12 +311,14 @@ export class CodexAppServerClient {
   async respond(id: JsonRpcCorrelationId, result: unknown): Promise<void> {
     this.assertWritable();
     await this.writeLine({ id, result });
+    this.respondedServerRequests.add(id);
   }
 
   async respondError(id: JsonRpcCorrelationId, code: number, message: string, data?: unknown): Promise<void> {
     this.assertWritable();
     const error = data === undefined ? { code, message } : { code, message, data };
     await this.writeLine({ id, error });
+    this.respondedServerRequests.add(id);
   }
 
   private assertWritable(): void {
@@ -377,11 +382,26 @@ export class CodexAppServerClient {
           method: message.method,
           ...(message.params !== undefined ? { params: message.params } : {}),
         };
-        if (this.events.listenerCount('serverRequest') === 0) {
+        this.respondedServerRequests.delete(request.id);
+        const handler = this.serverRequestHandler;
+        if (!handler) {
           void this.respondError(request.id, -32601, 'No CLUE handler is registered for this Codex request.')
             .catch(() => this.fail(new CodexAppServerTransportError('write', 'Could not reject an unhandled Codex request.')));
         } else {
-          this.events.emit('serverRequest', request);
+          // EventEmitter does not observe promises returned by async listeners. Dispatch
+          // the single protocol handler explicitly so rejected approvals cannot become
+          // unhandled promise rejections or terminate the backend process.
+          void Promise.resolve()
+            .then(() => handler(request))
+            .catch(async () => {
+              if (this.respondedServerRequests.has(request.id)) return;
+              try {
+                await this.respondError(request.id, -32603, 'CLUE failed to handle the Codex server request.');
+              } catch {
+                this.fail(new CodexAppServerTransportError('write', 'Could not reject a failed Codex server request.'));
+              }
+            })
+            .finally(() => this.respondedServerRequests.delete(request.id));
         }
       } else {
         this.events.emit('notification', {
@@ -438,6 +458,9 @@ export class CodexAppServerClient {
   }
 
   stop(gracefulShutdownMs = 1_500): Promise<void> {
+    if (!Number.isSafeInteger(gracefulShutdownMs) || gracefulShutdownMs < 0) {
+      return Promise.reject(new CodexAppServerTransportError('invalid_configuration', 'Invalid Codex shutdown timeout.'));
+    }
     if (this.stopPromise) return this.stopPromise;
     this.stopPromise = this.stopProcess(gracefulShutdownMs);
     return this.stopPromise;

@@ -131,20 +131,74 @@ export class CodexResponsesGateway {
         const output = Array.isArray(response.output) ? response.output : [];
         for (let index = 0; index < output.length; index++) {
           const item = output[index];
-          sse(res, 'response.output_item.added', { type: 'response.output_item.added', output_index: index, item });
-          if (item && typeof item === 'object' && (item as Record<string, unknown>).type === 'message') {
-            const message = item as Record<string, unknown>;
-            const parts = Array.isArray(message.content) ? message.content : [];
+          if (!item || typeof item !== 'object') continue;
+          const finalItem = item as Record<string, unknown>;
+          const itemType = finalItem.type;
+          const inProgressItem: Record<string, unknown> = {
+            ...finalItem,
+            status: 'in_progress',
+            ...(itemType === 'message' ? { content: [] } : {}),
+            ...(itemType === 'function_call' ? { arguments: '' } : {}),
+          };
+          sse(res, 'response.output_item.added', {
+            type: 'response.output_item.added',
+            output_index: index,
+            item: inProgressItem,
+          });
+          if (itemType === 'message') {
+            const parts = Array.isArray(finalItem.content) ? finalItem.content : [];
             for (let contentIndex = 0; contentIndex < parts.length; contentIndex++) {
               const part = parts[contentIndex] as Record<string, unknown>;
-              if (part.type === 'output_text' && typeof part.text === 'string') {
-                sse(res, 'response.content_part.added', { type: 'response.content_part.added', item_id: message.id, output_index: index, content_index: contentIndex, part: { type: 'output_text', text: '' } });
-                sse(res, 'response.output_text.delta', { type: 'response.output_text.delta', item_id: message.id, output_index: index, content_index: contentIndex, delta: part.text });
-                sse(res, 'response.output_text.done', { type: 'response.output_text.done', item_id: message.id, output_index: index, content_index: contentIndex, text: part.text });
-              }
+              if (part.type !== 'output_text' || typeof part.text !== 'string') continue;
+              const emptyPart = { type: 'output_text', text: '', annotations: [] };
+              sse(res, 'response.content_part.added', {
+                type: 'response.content_part.added',
+                item_id: finalItem.id,
+                output_index: index,
+                content_index: contentIndex,
+                part: emptyPart,
+              });
+              sse(res, 'response.output_text.delta', {
+                type: 'response.output_text.delta',
+                item_id: finalItem.id,
+                output_index: index,
+                content_index: contentIndex,
+                delta: part.text,
+              });
+              sse(res, 'response.output_text.done', {
+                type: 'response.output_text.done',
+                item_id: finalItem.id,
+                output_index: index,
+                content_index: contentIndex,
+                text: part.text,
+              });
+              sse(res, 'response.content_part.done', {
+                type: 'response.content_part.done',
+                item_id: finalItem.id,
+                output_index: index,
+                content_index: contentIndex,
+                part,
+              });
             }
+          } else if (itemType === 'function_call' && typeof finalItem.arguments === 'string') {
+            sse(res, 'response.function_call_arguments.delta', {
+              type: 'response.function_call_arguments.delta',
+              item_id: finalItem.id,
+              output_index: index,
+              delta: finalItem.arguments,
+            });
+            sse(res, 'response.function_call_arguments.done', {
+              type: 'response.function_call_arguments.done',
+              item_id: finalItem.id,
+              output_index: index,
+              arguments: finalItem.arguments,
+            });
           }
-          sse(res, 'response.output_item.done', { type: 'response.output_item.done', output_index: index, item });
+          sse(res, 'response.output_item.done', {
+            type: 'response.output_item.done',
+            output_index: index,
+            item: finalItem,
+          });
         }
         sse(res, 'response.completed', { type: 'response.completed', response });
         res.end();

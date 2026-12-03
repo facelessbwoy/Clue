@@ -438,6 +438,32 @@ export function validateCodexCommandApprovalDecision(
     };
   }
 
+  // The caller's kind and the original request params must describe the same request.
+  // The protocol defaults an omitted kind to "command"; malformed or mismatched kinds
+  // must fail closed rather than allowing a broader decision schema to be selected.
+  if (request !== undefined) {
+    const requestKind = z
+      .object({ kind: codexCommandApprovalKindWireSchema.default('command') })
+      .passthrough()
+      .safeParse(request);
+    if (!requestKind.success) {
+      return {
+        ok: false,
+        reason: 'invalid_decision_for_kind',
+        issues: requestKind.error.issues.map(
+          (issue) => `request.kind: ${issue.message}`
+        ),
+      };
+    }
+    if (requestKind.data.kind !== kind) {
+      return {
+        ok: false,
+        reason: 'invalid_decision_for_kind',
+        issues: [`Request kind "${requestKind.data.kind}" does not match validator kind "${kind}".`],
+      };
+    }
+  }
+
   const parsed = codexCommandApprovalDecisionSchemaForKind(kind).safeParse(decision);
   if (!parsed.success) {
     return {

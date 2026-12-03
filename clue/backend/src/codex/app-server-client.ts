@@ -517,6 +517,11 @@ export class CodexAppServerClient {
 
       await closed;
       this.rejectPending(new CodexAppServerTransportError('closed', 'Codex app-server client stopped.'));
+    } catch (error) {
+      this.rejectPending(error instanceof Error
+        ? error
+        : new CodexAppServerTransportError('shutdown_timeout', 'Codex app-server shutdown was not confirmed.'));
+      throw error;
     } finally {
       if (onClosed) this.events.off('closed', onClosed);
       if (terminateTimer) clearTimeout(terminateTimer);

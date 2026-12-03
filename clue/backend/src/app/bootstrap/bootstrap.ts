@@ -19,6 +19,7 @@ import { ModuleManager } from '../../core/modules/module-manager.js';
 import { ModuleRegistry } from '../../core/registry/registry.js';
 import { ApplicationLifecycle } from '../lifecycle/application-lifecycle.js';
 import { ShutdownManager } from '../shutdown/shutdown-manager.js';
+import { ProviderRuntime } from '../../providers/runtime.js';
 
 export const BackendTokens = {
   Config: createToken<BackendConfig>('BackendConfig'),
@@ -28,6 +29,7 @@ export const BackendTokens = {
   ModuleManager: createToken<ModuleManager>('ModuleManager'),
   Lifecycle: createToken<ApplicationLifecycle>('ApplicationLifecycle'),
   ShutdownManager: createToken<ShutdownManager>('ShutdownManager'),
+  ProviderRuntime: createToken<ProviderRuntime>('ProviderRuntime'),
 } as const;
 
 export interface ApplicationHost {
@@ -38,6 +40,7 @@ export interface ApplicationHost {
   readonly moduleManager: ModuleManager;
   readonly eventBus: IEventBus;
   readonly logger: ILogger;
+  readonly providerRuntime: ProviderRuntime;
   start(): Promise<void>;
   stop(reason?: string): Promise<void>;
   checkHealth(): Promise<SystemHealthReport>;
@@ -48,6 +51,7 @@ export interface BootstrapOptions {
   env?: NodeJS.ProcessEnv | undefined;
   customContainer?: IContainer | undefined;
   attachProcessSignals?: boolean | undefined;
+  providerDirectory?: string | undefined;
 }
 
 export function createApplicationHost(options: BootstrapOptions = {}): ApplicationHost {
@@ -104,10 +108,15 @@ export function createApplicationHost(options: BootstrapOptions = {}): Applicati
     );
   });
 
+  container.registerSingleton(BackendTokens.ProviderRuntime, (c) => new ProviderRuntime({
+    directory: options.providerDirectory, env: options.env, logger: c.resolve(BackendTokens.Logger),
+  }));
+
   const lifecycle = container.resolve(BackendTokens.Lifecycle);
   const shutdownManager = container.resolve(BackendTokens.ShutdownManager);
   const moduleManager = container.resolve(BackendTokens.ModuleManager);
   const eventBus = container.resolve(BackendTokens.EventBus);
+  const providerRuntime = container.resolve(BackendTokens.ProviderRuntime);
 
   // Register shutdown hooks:
   // ShutdownManager executes hooks in LIFO (last-in, first-out) order.
@@ -121,6 +130,10 @@ export function createApplicationHost(options: BootstrapOptions = {}): Applicati
   shutdownManager.addHook(async () => {
     rootLogger.info('Stopping modules...');
     await moduleManager.stop();
+  });
+
+  shutdownManager.addHook(async () => {
+    await providerRuntime.dispose();
   });
 
   // Attach OS process signals if requested
@@ -146,6 +159,7 @@ export function createApplicationHost(options: BootstrapOptions = {}): Applicati
     moduleManager,
     eventBus,
     logger: rootLogger,
+    providerRuntime,
 
     async start(): Promise<void> {
       if (lifecycle.isReady()) {
@@ -155,6 +169,7 @@ export function createApplicationHost(options: BootstrapOptions = {}): Applicati
       try {
         lifecycle.transitionTo('initializing');
         await moduleManager.start();
+        await providerRuntime.start();
         lifecycle.transitionTo('initialized');
         lifecycle.transitionTo('starting');
         lifecycle.transitionTo('running');

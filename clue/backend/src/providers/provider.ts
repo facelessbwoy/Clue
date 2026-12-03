@@ -11,14 +11,17 @@ export interface ProviderContext {
   readonly logger: ILogger;
 }
 
+/** Optional caller-supplied tracing context; only UUID correlation IDs are serialized. */
+export interface ProviderOperationContext { readonly correlationId?: string | undefined; }
+
 /** A provider implementation: no request format, API vendor, or orchestration assumptions. */
 export interface IProvider {
   readonly metadata: ProviderMetadata;
   validateConfig(config: ProviderConfiguration): ProviderConfigurationValidation;
   initialize(config: ProviderConfiguration, context: ProviderContext): Promise<void>;
   dispose(): Promise<void>;
-  listModels(): Promise<readonly ProviderModel[]>;
-  getModel(modelId: string): Promise<ProviderModel | undefined>;
+  listModels(context?: ProviderOperationContext): Promise<readonly ProviderModel[]>;
+  getModel(modelId: string, context?: ProviderOperationContext): Promise<ProviderModel | undefined>;
 }
 
 /** Contracts only; lifecycle, persistence and directory discovery are deferred. */
@@ -31,4 +34,10 @@ export interface ProviderRegistry {
 
 export interface ProviderLoader {
   load(providerDirectory: string): Promise<IProvider>;
+}
+
+/** Each provider entry exports these functions; adapters live in helpers/errors.js. */
+export interface ProviderModule {
+  createProvider(metadata: ProviderMetadata): IProvider | Promise<IProvider>;
+  resolveConfig(environment: Readonly<NodeJS.ProcessEnv>): ProviderConfiguration | Promise<ProviderConfiguration>;
 }

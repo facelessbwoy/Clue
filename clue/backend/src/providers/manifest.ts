@@ -59,7 +59,7 @@ function validateAsset(directory: string, path: string): void {
       throw new Error('Resolved asset must have an image extension');
     }
   } catch (cause) {
-    throw new ProviderError({ kind: 'invalid_manifest', message: 'Invalid logo asset: it must be an existing image inside the provider assets directory', details: { field: 'logo.value' }, cause });
+    throw new ProviderError({ kind: 'invalid_manifest', field: 'logo', cause });
   }
 }
 
@@ -76,7 +76,7 @@ export function parseProviderManifest(yaml: string, providerDirectory: string): 
   const result = providerManifestSchema.safeParse(raw);
   if (!result.success) {
     const issues = result.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message }));
-    throw new ProviderError({ kind: 'invalid_manifest', message: `Invalid provider manifest: ${issues.map((i) => `${i.path || '(root)'}: ${i.message}`).join('; ')}`, details: { issues } });
+    throw new ProviderError({ kind: 'invalid_manifest', ...(issues.some((issue) => issue.path === 'logo' || issue.path.startsWith('logo.')) ? { field: 'logo' as const } : {}) });
   }
   if (result.data.logo?.type === 'asset') validateAsset(providerDirectory, result.data.logo.value);
   return result.data;

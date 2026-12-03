@@ -1,0 +1,54 @@
+name: CLUE CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "clue/**"
+      - ".github/workflows/ci.yml"
+  pull_request:
+    paths:
+      - "clue/**"
+      - ".github/workflows/ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clue-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build, type-check, and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: clue
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: clue/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate pinned Codex protocol schemas
+        run: npm --workspace=@clue/backend run codex:generate-schemas
+
+      - name: Build workspaces
+        run: npm run build
+
+      - name: Type-check workspaces
+        run: npm run type-check
+
+      - name: Run automated tests
+        run: npm test

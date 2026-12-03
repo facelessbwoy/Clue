@@ -136,7 +136,7 @@ describe('Backend Codex Protocol Verification & Compatibility Contracts', () => 
       true
     );
 
-    // Validate all four JSON-RPC message variants and reject ambiguous envelopes.
+    // Validate all four JSON-RPC message variants.
     for (const validEnvelope of [
       { id: 'request-1', method: 'initialize', params: {} },
       { method: 'turn/started', params: {} },
@@ -146,10 +146,26 @@ describe('Backend Codex Protocol Verification & Compatibility Contracts', () => 
       assert.equal(codexJsonRpcEnvelopeSchema.safeParse(validEnvelope).success, true);
     }
 
+    // A message carrying both `id` and `method` is a JSON-RPC request, not an ambiguous
+    // envelope: pinned Codex `JSONRPCRequest` requires `id` and `method`, and `params` is
+    // optional. This applies to client-originated and server-originated requests alike.
+    assert.equal(
+      codexJsonRpcEnvelopeSchema.safeParse({ method: 'turn/started', id: 6 }).success,
+      true
+    );
+    assert.equal(
+      codexJsonRpcEnvelopeSchema.safeParse({
+        id: 'request-2',
+        method: 'item/commandExecution/requestApproval',
+        params: { threadId: 'thread-1', turnId: 'turn-1', itemId: 'item-1' },
+      }).success,
+      true
+    );
+
+    // Reject envelopes that mix message variants or carry unknown fields.
     for (const invalidEnvelope of [
       { id: 4, method: 'turn/start', result: {} },
       { id: 5, result: {}, unexpected: true },
-      { method: 'turn/started', id: 6 },
       { id: 7, error: { code: -32600, message: 'Invalid request', extra: true } },
     ]) {
       assert.equal(codexJsonRpcEnvelopeSchema.safeParse(invalidEnvelope).success, false);

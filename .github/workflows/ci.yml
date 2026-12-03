@@ -44,26 +44,10 @@ jobs:
       - name: Generate pinned Codex protocol schemas
         run: npm --workspace=@clue/backend run codex:generate-schemas
 
-      - name: Build shared package
-        run: npm run build --workspace=@clue/shared
+      - name: Build all projects and verify shared declarations
+        run: npm run build
 
-      - name: Diagnose shared workspace resolution
-        run: |
-          echo "Shared build output:"
-          find shared/dist -maxdepth 2 -type f -print | sort
-          echo "Workspace link:"
-          ls -ld node_modules/@clue/shared
-          node -e "const fs=require('node:fs'); const p=fs.realpathSync('node_modules/@clue/shared'); console.log('resolved workspace:',p); console.log('declaration exists:',fs.existsSync(p + '/dist/index.d.ts')); console.log('package exports:',JSON.stringify(JSON.parse(fs.readFileSync(p + '/package.json','utf8')).exports))"
-          echo "Package graph:"
-          npm ls @clue/shared --workspace=@clue/backend
-
-      - name: Build backend
-        run: npm run build --workspace=@clue/backend
-
-      - name: Build frontend
-        run: npm run build --workspace=@clue/frontend
-
-      - name: Type-check workspaces
+      - name: Type-check all projects
         run: npm run type-check
 
       - name: Run automated tests

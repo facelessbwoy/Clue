@@ -182,6 +182,12 @@ describe('Public Shared Agent Contracts & Schemas', () => {
       assert.equal(leakedEnvelope.success, false);
     });
 
+    it('exposes restricted keys as an immutable list', () => {
+      assert.equal(Object.isFrozen(RESTRICTED_PUBLIC_CONTRACT_KEYS), true);
+      assert.equal(Array.isArray(RESTRICTED_PUBLIC_CONTRACT_KEYS), true);
+      assert.equal('clear' in RESTRICTED_PUBLIC_CONTRACT_KEYS, false);
+    });
+
     it('rejects nested restricted secrets and Codex IDs inside event payload.data', () => {
       for (const forbiddenKey of [
         'codexThreadId',
@@ -193,7 +199,7 @@ describe('Public Shared Agent Contracts & Schemas', () => {
         'workspaceRoot',
         'jsonRpcId',
       ]) {
-        assert.equal(RESTRICTED_PUBLIC_CONTRACT_KEYS.has(forbiddenKey), true);
+        assert.equal(RESTRICTED_PUBLIC_CONTRACT_KEYS.includes(forbiddenKey), true);
 
         const parsed = agentStreamEventEnvelopeSchema.safeParse({
           id: '223e4567-e89b-12d3-a456-426614174000',

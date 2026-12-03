@@ -17,6 +17,7 @@ export type CodexTransportFailureKind =
   | 'process'
   | 'protocol'
   | 'timeout'
+  | 'shutdown_timeout'
   | 'write';
 
 export class CodexAppServerTransportError extends Error {
@@ -471,36 +472,56 @@ export class CodexAppServerClient {
     const child = this.child;
     if (!child || this.processClosed) return;
 
-    const closed = new Promise<void>((resolve) => {
-      if (this.processClosed) resolve();
-      else this.events.once('closed', resolve);
+    let terminateTimer: NodeJS.Timeout | undefined;
+    let forceTimer: NodeJS.Timeout | undefined;
+    let confirmationTimer: NodeJS.Timeout | undefined;
+    let onClosed: (() => void) | undefined;
+
+    const closed = new Promise<void>((resolve, reject) => {
+      onClosed = resolve;
+      if (this.processClosed) {
+        resolve();
+        return;
+      }
+
+      this.events.once('closed', onClosed);
+      terminateTimer = setTimeout(() => {
+        if (!this.processClosed) {
+          try { child.kill('SIGTERM'); } catch { /* Confirmation timeout remains authoritative. */ }
+        }
+      }, gracefulShutdownMs);
+
+      forceTimer = setTimeout(() => {
+        if (!this.processClosed) {
+          try { child.kill('SIGKILL'); } catch { /* Confirmation timeout remains authoritative. */ }
+          // A successful kill signal is not proof of process exit. Require the
+          // child's close event and fail explicitly if the OS never confirms it.
+          confirmationTimer = setTimeout(() => {
+            if (!this.processClosed) {
+              reject(new CodexAppServerTransportError(
+                'shutdown_timeout',
+                'Codex app-server did not confirm process exit after SIGKILL.'
+              ));
+            }
+          }, 2_000);
+        }
+      }, gracefulShutdownMs + 1_000);
     });
 
     try {
-      child.stdin.end();
-    } catch {
-      // The process may already be shutting down.
+      try {
+        child.stdin.end();
+      } catch {
+        // The process may already be shutting down.
+      }
+
+      await closed;
+      this.rejectPending(new CodexAppServerTransportError('closed', 'Codex app-server client stopped.'));
+    } finally {
+      if (onClosed) this.events.off('closed', onClosed);
+      if (terminateTimer) clearTimeout(terminateTimer);
+      if (forceTimer) clearTimeout(forceTimer);
+      if (confirmationTimer) clearTimeout(confirmationTimer);
     }
-
-    const terminateTimer = setTimeout(() => {
-      if (!this.processClosed) child.kill('SIGTERM');
-    }, gracefulShutdownMs);
-    const forceTimer = setTimeout(() => {
-      if (!this.processClosed) child.kill('SIGKILL');
-    }, gracefulShutdownMs + 1_000);
-
-    let fallbackTimer: NodeJS.Timeout | undefined;
-    await Promise.race([
-      closed,
-      new Promise<void>((resolve) => {
-        fallbackTimer = setTimeout(resolve, gracefulShutdownMs + 2_000);
-      }),
-    ]);
-
-    if (fallbackTimer) clearTimeout(fallbackTimer);
-    clearTimeout(terminateTimer);
-    clearTimeout(forceTimer);
-    if (!this.processClosed) child.kill('SIGKILL');
-    this.rejectPending(new CodexAppServerTransportError('closed', 'Codex app-server client stopped.'));
   }
 }

@@ -9,6 +9,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { asEntityId, asUUID } from '@clue/shared';
+import * as backendPublicApi from '../index.js';
 import {
   asCodexThreadId,
   asCodexSessionId,
@@ -27,16 +28,26 @@ import {
   codexInitializeResultMetaSchema,
   codexShutdownErrorDataSchema,
   codexSessionRecordSchema,
-  providerCodexCompatibilitySchema,
   type CodexSessionRecord,
   type CodexPendingApprovalRecord,
-} from '../index.js';
+} from '../api/codex-protocol.contracts.js';
+import { providerCodexCompatibilitySchema } from '../api/provider-compatibility.contracts.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const backendRoot = resolve(__dirname, '..', '..');
 
 describe('Backend Codex Protocol Verification & Compatibility Contracts', () => {
+  it('does not re-export backend-internal Codex wire contracts from @clue/backend', () => {
+    for (const restrictedExport of [
+      'PINNED_CODEX_CLI_VERSION',
+      'codexJsonRpcEnvelopeSchema',
+      'providerCodexCompatibilitySchema',
+      'asCodexThreadId',
+    ]) {
+      assert.equal(restrictedExport in backendPublicApi, false);
+    }
+  });
   it('pins exact @openai/codex version and configures on-demand gitignored schema generation', () => {
     const backendPkg = JSON.parse(
       readFileSync(resolve(backendRoot, 'package.json'), 'utf8')

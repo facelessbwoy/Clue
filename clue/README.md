@@ -32,7 +32,7 @@ CLUE is a modular, extensible AI agent platform built with Node.js, TypeScript, 
 
 ## Development Tooling
 
-- **Requirements**: Node.js `>=22.18.0 <23` (see `.nvmrc` and `engines`). Node's native TypeScript type stripping is used to run the test suites, so an older 22.x release will not work.
+- **Requirements**: Node.js `>=22.18.0 <23` (`engines`). `.nvmrc` pins the minimum supported release, `22.18.0`, which is also what CI installs. Node's native TypeScript type stripping is used to run the test suites, so an older 22.x release will not work.
 - **Install**: `npm install`
 - **Type Check**: `npm run type-check` (runs `tsc --noEmit` per project under strict TypeScript rules)
 - **Build**: `npm run build` (outputs compiled declarations and JS to `dist/`)
@@ -47,6 +47,11 @@ application host, and keeps the process alive until it receives `SIGINT` or `SIG
 On either signal it runs the graceful shutdown sequence (module deactivation before
 container disposal) and exits `0`. If startup fails, it stops whatever was started
 and exits `1`. No port is bound by the runner itself.
+
+Startup and shutdown are serialized: a signal that arrives while `init()` or
+`start()` is still running is recorded, startup is allowed to settle, and the
+shutdown then runs exactly once. Signals that arrive after a shutdown has been
+requested are ignored, so cleanup never runs twice.
 
 ### TypeScript projects
 

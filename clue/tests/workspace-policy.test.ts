@@ -169,8 +169,11 @@ describe('Workspace toolchain policy', () => {
       `engines.node must require at least Node.js 22.18.0, received "${range}"`
     );
 
+    // .nvmrc pins the minimum supported release, not just the major line, so a
+    // clean checkout and CI both run on the oldest version the workspace claims
+    // to support.
     const nvmrc = readFileSync(resolve(clueRoot, '.nvmrc'), 'utf8').trim();
-    assert.equal(nvmrc, String(major));
+    assert.equal(nvmrc, `${major}.${minor}.${patch}`, '.nvmrc must pin the minimum engines.node version');
 
     const ci = readFileSync(resolve(repoRoot, '.github', 'workflows', 'ci.yml'), 'utf8');
     assert.match(

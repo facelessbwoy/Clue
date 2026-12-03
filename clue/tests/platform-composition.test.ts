@@ -33,17 +33,32 @@ process.env.LOG_LEVEL = 'error';
 
 const MODULE_IDS = ['backend.core', 'frontend.ui'] as const;
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
+const PROCESS_TIMEOUT_MS = 30_000;
+
+interface ProcessExit {
+  readonly code: number | null;
+  readonly signal: NodeJS.Signals | null;
 }
 
-async function waitFor(condition: () => boolean, timeoutMs: number, description: string) {
-  const deadline = Date.now() + timeoutMs;
-  while (!condition()) {
-    if (Date.now() > deadline) {
+/** Resolves with the event, or fails the test if it does not arrive in time. */
+async function withTimeout<T>(event: Promise<T>, description: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<'timeout'>((resolveTimeout) => {
+    timer = setTimeout(() => {
+      resolveTimeout('timeout');
+    }, PROCESS_TIMEOUT_MS);
+  });
+
+  try {
+    const result = await Promise.race([event, timeout]);
+    if (result === 'timeout') {
       assert.fail(`Timed out waiting for ${description}`);
     }
-    await delay(50);
+    return result;
+  } finally {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
   }
 }
 
@@ -60,7 +75,11 @@ function isClueError(code: string): (err: unknown) => boolean {
 function startDevProcess(env: NodeJS.ProcessEnv): {
   child: ChildProcess;
   output: () => string;
-  exited: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
+  exited: Promise<ProcessExit>;
+  /** Resolves once the process has exited and every output stream has closed. */
+  closed: Promise<void>;
+  /** Resolves as soon as the process output matches, without polling. */
+  waitForOutput: (pattern: RegExp, description: string) => Promise<void>;
 } {
   const child = spawn('npm', ['run', 'dev'], {
     cwd: clueRoot,
@@ -70,24 +89,67 @@ function startDevProcess(env: NodeJS.ProcessEnv): {
   });
 
   let output = '';
-  child.stdout?.setEncoding('utf8');
-  child.stdout?.on('data', (chunk: string) => {
+  const onOutput = new Set<() => void>();
+  const collect = (chunk: string): void => {
     output += chunk;
-  });
-  child.stderr?.setEncoding('utf8');
-  child.stderr?.on('data', (chunk: string) => {
-    output += chunk;
-  });
-
-  const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
-    (resolveExit) => {
-      child.once('exit', (code, signal) => {
-        resolveExit({ code, signal });
-      });
+    for (const listener of [...onOutput]) {
+      listener();
     }
-  );
+  };
+  child.stdout?.setEncoding('utf8');
+  child.stdout?.on('data', collect);
+  child.stderr?.setEncoding('utf8');
+  child.stderr?.on('data', collect);
 
-  return { child, output: () => output, exited };
+  const exited = new Promise<ProcessExit>((resolveExit) => {
+    child.once('exit', (code, signal) => {
+      resolveExit({ code, signal });
+    });
+  });
+
+  const closed = new Promise<void>((resolveClose) => {
+    child.once('close', () => {
+      resolveClose();
+    });
+  });
+
+  const waitForOutput = (pattern: RegExp, description: string): Promise<void> =>
+    new Promise<void>((resolveWait, rejectWait) => {
+      const finish = (error?: Error): void => {
+        clearTimeout(timer);
+        onOutput.delete(check);
+        child.off('close', onExit);
+        if (error) {
+          rejectWait(error);
+        } else {
+          resolveWait();
+        }
+      };
+      const check = (): void => {
+        if (pattern.test(output)) {
+          finish();
+        }
+      };
+      const onExit = (): void => {
+        if (!pattern.test(output)) {
+          finish(new Error(`The dev process exited before ${description}. Output:\n${output}`));
+        }
+      };
+      const timer = setTimeout(() => {
+        finish(new Error(`Timed out waiting for ${description}. Output:\n${output}`));
+      }, PROCESS_TIMEOUT_MS);
+
+      if (pattern.test(output)) {
+        finish();
+        return;
+      }
+      onOutput.add(check);
+      // 'close' fires only after every output stream has been read, so the
+      // pattern check cannot miss the final chunk.
+      child.once('close', onExit);
+    });
+
+  return { child, output: () => output, exited, closed, waitForOutput };
 }
 
 describe('Platform composition root', () => {
@@ -259,29 +321,37 @@ describe('Platform composition root', () => {
     'dev entry point keeps running and shuts down gracefully on SIGTERM',
     { skip: process.platform === 'win32' ? 'process-group signals are POSIX-only' : false },
     async () => {
-      const { child, output, exited } = startDevProcess({ ...process.env, LOG_LEVEL: 'error' });
+      const { child, output, closed, waitForOutput } = startDevProcess({
+        ...process.env,
+        LOG_LEVEL: 'error',
+      });
+      let finished = false;
 
       try {
-        await waitFor(
-          () => output().includes('[CLUE] Platform running'),
-          30_000,
+        // The runner prints this only after it has entered the running phase, so
+        // it is the barrier for "startup has completed".
+        await waitForOutput(
+          /\[CLUE\] Platform running/,
           'the dev process to report a running platform'
         );
-        await delay(750);
-        assert.equal(child.exitCode, null, 'the dev process must keep running after startup');
-        assert.equal(child.signalCode, null);
 
         process.kill(-(child.pid as number), 'SIGTERM');
 
-        const result = await Promise.race([exited, delay(30_000).then(() => 'timeout' as const)]);
-        if (result === 'timeout') {
-          assert.fail('the dev process must exit after SIGTERM');
-        }
+        // 'close' fires once npm has exited and every output stream is closed,
+        // which for a group signal means the runner process has finished too.
+        await withTimeout(closed, 'the dev process to finish after SIGTERM');
+        finished = true;
 
+        // Handling the signal at all proves the process was still running, and
+        // the shutdown sequence proves it stopped the platform gracefully. The
+        // signal goes to the whole process group, so npm itself is terminated by
+        // it; the runner's own exit codes are asserted in
+        // tests/dev-runner-signals.test.ts.
         assert.match(output(), /\[CLUE\] Shutting down \(SIGTERM\)/);
         assert.match(output(), /\[CLUE\] Platform stopped \(stopped\)/);
+        assert.doesNotMatch(output(), /\[CLUE\] Platform shutdown failed/);
       } finally {
-        if (child.exitCode === null && child.signalCode === null) {
+        if (!finished) {
           try {
             process.kill(-(child.pid as number), 'SIGKILL');
           } catch {
@@ -294,16 +364,19 @@ describe('Platform composition root', () => {
 
   it('dev entry point exits with code 1 when startup fails', async () => {
     // `verbose` is not a valid log level, so backend configuration validation fails.
-    const { output, exited } = startDevProcess({ ...process.env, LOG_LEVEL: 'verbose' });
+    const { output, exited, waitForOutput } = startDevProcess({
+      ...process.env,
+      LOG_LEVEL: 'verbose',
+    });
 
-    const result = await Promise.race([exited, delay(30_000).then(() => 'timeout' as const)]);
-    if (result === 'timeout') {
-      assert.fail('the dev process must exit when startup fails');
-    }
+    await waitForOutput(
+      /\[CLUE\] Shutting down \(startup failure\)/,
+      'the dev process to report a failed startup'
+    );
+    const result = await withTimeout(exited, 'the dev process to exit when startup fails');
 
     assert.equal(result.code, 1);
     assert.match(output(), /\[CLUE\] Platform startup failed/);
-    assert.match(output(), /\[CLUE\] Shutting down \(startup failure\)/);
   });
 });
 

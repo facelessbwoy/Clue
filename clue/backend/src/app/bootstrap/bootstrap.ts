@@ -20,6 +20,7 @@ import { ModuleRegistry } from '../../core/registry/registry.js';
 import { ApplicationLifecycle } from '../lifecycle/application-lifecycle.js';
 import { ShutdownManager } from '../shutdown/shutdown-manager.js';
 import { ProviderRuntime } from '../../providers/runtime.js';
+import { providerEnvironment } from './provider-environment.js';
 
 export const BackendTokens = {
   Config: createToken<BackendConfig>('BackendConfig'),
@@ -109,7 +110,7 @@ export function createApplicationHost(options: BootstrapOptions = {}): Applicati
   });
 
   container.registerSingleton(BackendTokens.ProviderRuntime, (c) => new ProviderRuntime({
-    directory: options.providerDirectory, env: options.env, logger: c.resolve(BackendTokens.Logger),
+    directory: options.providerDirectory, env: providerEnvironment(options.env), logger: c.resolve(BackendTokens.Logger),
   }));
 
   const lifecycle = container.resolve(BackendTokens.Lifecycle);

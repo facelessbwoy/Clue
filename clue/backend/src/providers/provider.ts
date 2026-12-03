@@ -1,18 +1,18 @@
 import type { ILogger } from '../core/logging/logger.js';
-import type { ProviderMetadata, ProviderModel } from './types.js';
+import type { ProviderMetadata, ProviderModel, ProviderChatRequest, ProviderChatResponse, ProviderChatStreamEvent } from './types.js';
 
 /** Provider-specific configuration remains backend-only and must never be put in metadata/logs. */
 export type ProviderConfiguration = Readonly<Record<string, unknown>>;
 export type ProviderConfigurationValidation =
   | { readonly ok: true }
-  | { readonly ok: false; readonly issues: readonly { readonly path: string; readonly message: string }[] };
+  | { readonly ok: false; readonly reason?: 'missing_credentials' | undefined; readonly issues: readonly { readonly path: string; readonly message: string }[] };
 
 export interface ProviderContext {
   readonly logger: ILogger;
 }
 
 /** Optional caller-supplied tracing context; only UUID correlation IDs are serialized. */
-export interface ProviderOperationContext { readonly correlationId?: string | undefined; }
+export interface ProviderOperationContext { readonly correlationId?: string | undefined; readonly refresh?: boolean | undefined; }
 
 /** A provider implementation: no request format, API vendor, or orchestration assumptions. */
 export interface IProvider {
@@ -22,6 +22,8 @@ export interface IProvider {
   dispose(): Promise<void>;
   listModels(context?: ProviderOperationContext): Promise<readonly ProviderModel[]>;
   getModel(modelId: string, context?: ProviderOperationContext): Promise<ProviderModel | undefined>;
+  completeChat?(request: ProviderChatRequest, context?: ProviderOperationContext): Promise<ProviderChatResponse>;
+  streamChat?(request: ProviderChatRequest, context?: ProviderOperationContext): AsyncIterable<ProviderChatStreamEvent>;
 }
 
 /** Contracts only; lifecycle, persistence and directory discovery are deferred. */

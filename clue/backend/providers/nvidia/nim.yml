@@ -1,0 +1,9 @@
+id: nim
+name: NVIDIA NIM
+version: 0.1.0
+description: NVIDIA hosted NIM API
+entry: ./base.js
+capabilities: {}
+authentication:
+  type: apiKey
+  description: NVIDIA_NIM_API_KEY from the backend environment

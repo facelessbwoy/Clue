@@ -8,7 +8,12 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { agentApprovalKindSchema, asEntityId, asUUID } from '@clue/shared';
+import {
+  agentApprovalKindSchema,
+  asEntityId,
+  asTimestamp,
+  asUUID,
+} from '@clue/shared';
 import * as backendPublicApi from '../index.js';
 import {
   asCodexThreadId,
@@ -91,8 +96,8 @@ describe('Backend Codex Protocol Verification & Compatibility Contracts', () => 
       forkedFromCodexThreadId: codexThreadId,
       activeCodexTurnId: codexTurnId,
       status: 'running',
-      createdAt: 1733196000000,
-      updatedAt: 1733196001000,
+      createdAt: asTimestamp(1733196000000),
+      updatedAt: asTimestamp(1733196001000),
     };
 
     const approvalRecord: CodexPendingApprovalRecord = {
@@ -107,7 +112,7 @@ describe('Backend Codex Protocol Verification & Compatibility Contracts', () => 
       rpcProcessId: asCodexProcessId('proc-user-1'),
       jsonRpcId: 42,
       kind: 'command_execution',
-      expiresAt: 1733196300000,
+      expiresAt: asTimestamp(1733196300000),
     };
 
     assert.notEqual(forkedSession.codexThreadId, forkedSession.codexSessionId);

@@ -2,7 +2,12 @@
  * Application Bootstrap and Host orchestrator for the CLUE backend platform.
  */
 
-import type { SystemHealthReport, HealthStatus } from '@clue/shared';
+import {
+  asTimestamp,
+  type ComponentHealth,
+  type SystemHealthReport,
+  type HealthStatus,
+} from '@clue/shared';
 import { loadConfig } from '../../core/configuration/config-loader.js';
 import type { BackendConfig } from '../../core/configuration/config-schema.js';
 import { Container, type IContainer } from '../../core/container/container.js';
@@ -148,14 +153,16 @@ export function createApplicationHost(options: BootstrapOptions = {}): Applicati
       }
 
       try {
-        lifecycle.transitionTo('INITIALIZING');
+        lifecycle.transitionTo('initializing');
         await moduleManager.start();
-        lifecycle.transitionTo('READY');
+        lifecycle.transitionTo('initialized');
+        lifecycle.transitionTo('starting');
+        lifecycle.transitionTo('running');
         rootLogger.info(`CLUE Backend ready on ${config.host}:${config.port} (${config.environment})`);
       } catch (error) {
         rootLogger.error('Failed to start application host', error);
         try {
-          lifecycle.transitionTo('FAILED');
+          lifecycle.transitionTo('failed');
         } catch {
           // ignore state transition error if already failed
         }
@@ -170,14 +177,15 @@ export function createApplicationHost(options: BootstrapOptions = {}): Applicati
 
     async checkHealth(): Promise<SystemHealthReport> {
       const state = lifecycle.getState();
-      const status: HealthStatus = state === 'READY' ? 'healthy' : state === 'STOPPED' ? 'unhealthy' : 'degraded';
+      const status: HealthStatus =
+        state === 'running' ? 'healthy' : state === 'stopped' ? 'unhealthy' : 'degraded';
       const ordered = moduleManager.getOrderedModules();
 
-      const components: Record<string, { name: string; status: HealthStatus; timestamp: number }> = {
+      const components: Record<string, ComponentHealth> = {
         backend: {
           name: 'backend.host',
           status,
-          timestamp: Date.now(),
+          timestamp: asTimestamp(Date.now()),
         },
       };
 
@@ -186,13 +194,13 @@ export function createApplicationHost(options: BootstrapOptions = {}): Applicati
         components[mod.metadata.id] = {
           name: mod.metadata.name,
           status: modState === 'active' ? 'healthy' : 'degraded',
-          timestamp: Date.now(),
+          timestamp: asTimestamp(Date.now()),
         };
       }
 
       return {
         status,
-        timestamp: Date.now(),
+        timestamp: asTimestamp(Date.now()),
         uptimeSeconds: Math.floor((Date.now() - startTime) / 1000),
         components,
       };

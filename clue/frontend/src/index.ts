@@ -13,6 +13,9 @@ import {
   type HealthReporterContract,
   asModuleId,
   asSemVer,
+  asTimestamp,
+  ClueError,
+  isValidLifecycleTransition,
 } from '@clue/shared';
 
 export const FRONTEND_MODULE_METADATA: ModuleMetadata = {
@@ -36,15 +39,21 @@ export class FrontendRuntime implements LifecycleContract, HealthReporterContrac
   private readonly startedAt: number = Date.now();
 
   async init(): Promise<void> {
-    this.state = 'initialized';
+    this.transitionTo('initializing');
+    this.transitionTo('initialized');
   }
 
   async start(): Promise<void> {
-    this.state = 'running';
+    this.transitionTo('starting');
+    this.transitionTo('running');
   }
 
   async stop(): Promise<void> {
-    this.state = 'stopped';
+    if (this.state === 'stopped') {
+      return;
+    }
+    this.transitionTo('stopping');
+    this.transitionTo('stopped');
   }
 
   getState(): LifecycleState {
@@ -55,15 +64,24 @@ export class FrontendRuntime implements LifecycleContract, HealthReporterContrac
     const isRunning = this.state === 'running';
     return {
       status: isRunning ? 'healthy' : 'degraded',
-      timestamp: Date.now(),
+      timestamp: asTimestamp(Date.now()),
       uptimeSeconds: Math.floor((Date.now() - this.startedAt) / 1000),
       components: {
         frontend: {
           name: 'frontend.ui',
           status: isRunning ? 'healthy' : 'degraded',
-          timestamp: Date.now(),
+          timestamp: asTimestamp(Date.now()),
         },
       },
     };
+  }
+
+  private transitionTo(nextState: LifecycleState): void {
+    if (!isValidLifecycleTransition(this.state, nextState)) {
+      throw ClueError.lifecycle(
+        `Invalid frontend runtime lifecycle transition from '${this.state}' to '${nextState}'`
+      );
+    }
+    this.state = nextState;
   }
 }

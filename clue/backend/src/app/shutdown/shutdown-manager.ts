@@ -57,9 +57,9 @@ export class ShutdownManager {
   private async executeShutdown(reason: string): Promise<void> {
     this.logger?.info(`Initiating graceful shutdown: ${reason}`);
 
-    if (this.lifecycle.getState() !== 'STOPPED') {
+    if (this.lifecycle.getState() !== 'stopped') {
       try {
-        this.lifecycle.transitionTo('STOPPING');
+        this.lifecycle.transitionTo('stopping');
       } catch (err) {
         this.logger?.warn('Lifecycle already in stopping/failed state', { error: err });
       }
@@ -94,9 +94,9 @@ export class ShutdownManager {
         clearTimeout(timeoutId);
       }
       try {
-        this.lifecycle.transitionTo('STOPPED');
+        this.lifecycle.transitionTo('stopped');
       } catch (err) {
-        this.logger?.warn('Lifecycle state transition to STOPPED failed', { error: err });
+        this.logger?.warn('Lifecycle state transition to stopped failed', { error: err });
       }
       this.logger?.info('Graceful shutdown sequence completed');
     }

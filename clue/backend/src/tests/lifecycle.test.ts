@@ -13,38 +13,43 @@ import type { IClueModule } from '../core/modules/module-contract.js';
 describe('Application Lifecycle & Host Orchestration', () => {
   it('manages valid lifecycle transitions', () => {
     const lifecycle = new ApplicationLifecycle();
-    assert.equal(lifecycle.getState(), 'CREATED');
+    assert.equal(lifecycle.getState(), 'uninitialized');
 
-    lifecycle.transitionTo('INITIALIZING');
-    assert.equal(lifecycle.getState(), 'INITIALIZING');
+    lifecycle.transitionTo('initializing');
+    assert.equal(lifecycle.getState(), 'initializing');
 
-    lifecycle.transitionTo('READY');
-    assert.equal(lifecycle.getState(), 'READY');
+    lifecycle.transitionTo('initialized');
+    lifecycle.transitionTo('starting');
+    lifecycle.transitionTo('running');
+    assert.equal(lifecycle.getState(), 'running');
     assert.equal(lifecycle.isReady(), true);
 
-    lifecycle.transitionTo('STOPPING');
-    assert.equal(lifecycle.getState(), 'STOPPING');
+    lifecycle.transitionTo('stopping');
+    assert.equal(lifecycle.getState(), 'stopping');
 
-    lifecycle.transitionTo('STOPPED');
-    assert.equal(lifecycle.getState(), 'STOPPED');
+    lifecycle.transitionTo('stopped');
+    assert.equal(lifecycle.getState(), 'stopped');
     assert.equal(lifecycle.isStopped(), true);
   });
 
   it('rejects invalid lifecycle transitions', () => {
     const lifecycle = new ApplicationLifecycle();
 
-    // Cannot jump from CREATED directly to READY
+    // Cannot jump from uninitialized directly to running
     assert.throws(
-      () => lifecycle.transitionTo('READY'),
+      () => lifecycle.transitionTo('running'),
       (err: unknown) =>
         err instanceof ClueError && (err as ClueError).code === ErrorCode.LIFECYCLE_TRANSITION_INVALID
     );
+    assert.equal(lifecycle.getState(), 'uninitialized');
   });
 
   it('executes shutdown hooks in LIFO order and is idempotent', async () => {
     const lifecycle = new ApplicationLifecycle();
-    lifecycle.transitionTo('INITIALIZING');
-    lifecycle.transitionTo('READY');
+    lifecycle.transitionTo('initializing');
+    lifecycle.transitionTo('initialized');
+    lifecycle.transitionTo('starting');
+    lifecycle.transitionTo('running');
 
     const shutdownManager = new ShutdownManager(lifecycle, 3000);
     const executionOrder: string[] = [];
@@ -65,7 +70,7 @@ describe('Application Lifecycle & Host Orchestration', () => {
 
     // Second hook registered should execute before first hook (LIFO)
     assert.deepEqual(executionOrder, ['second-hook', 'first-hook']);
-    assert.equal(lifecycle.getState(), 'STOPPED');
+    assert.equal(lifecycle.getState(), 'stopped');
   });
 
   it('orchestrates complete application host startup, health check, and shutdown', async () => {
@@ -77,20 +82,20 @@ describe('Application Lifecycle & Host Orchestration', () => {
       },
     });
 
-    assert.equal(host.lifecycle.getState(), 'CREATED');
+    assert.equal(host.lifecycle.getState(), 'uninitialized');
 
     await host.start();
-    assert.equal(host.lifecycle.getState(), 'READY');
+    assert.equal(host.lifecycle.getState(), 'running');
 
     const health = await host.checkHealth();
     assert.equal(health.status, 'healthy');
     assert.ok(health.components.backend);
 
     await host.stop('Test complete');
-    assert.equal(host.lifecycle.getState(), 'STOPPED');
+    assert.equal(host.lifecycle.getState(), 'stopped');
   });
 
-  it('transitions to FAILED and cleans up when module startup fails', async () => {
+  it('transitions to failed and cleans up when module startup fails', async () => {
     const host = createApplicationHost({
       configOverrides: {
         appName: 'failing-host',
@@ -118,6 +123,6 @@ describe('Application Lifecycle & Host Orchestration', () => {
     await assert.rejects(async () => host.start());
 
     // Lifecycle should be stopped/failed
-    assert.equal(host.lifecycle.getState(), 'STOPPED');
+    assert.equal(host.lifecycle.getState(), 'stopped');
   });
 });

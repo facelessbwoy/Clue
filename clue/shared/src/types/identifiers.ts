@@ -3,7 +3,18 @@
  */
 
 declare const BrandSymbol: unique symbol;
-export type Brand<T, B> = T & { readonly [BrandSymbol]: B };
+
+/**
+ * Phantom marker carrying a brand name.
+ *
+ * Declared as a named interface (rather than an inline object type) so declaration
+ * emit can reference it from inferred types, such as the output types of Zod schemas.
+ */
+export interface BrandMarker<B> {
+  readonly [BrandSymbol]: B;
+}
+
+export type Brand<T, B> = T & BrandMarker<B>;
 
 export type UUID = Brand<string, 'UUID'>;
 export type CorrelationId = Brand<string, 'CorrelationId'>;
@@ -11,7 +22,14 @@ export type EntityId = Brand<string, 'EntityId'>;
 export type SemVer = Brand<string, 'SemVer'>;
 export type ModuleId = Brand<string, 'ModuleId'>;
 
-export type Timestamp = number;
+/**
+ * Point in time expressed as epoch milliseconds.
+ *
+ * The brand marks a number as a validated timestamp. The runtime constraint
+ * (positive integer) is stated exactly once, by `timestampSchema`, which every
+ * contract schema uses for timestamp fields.
+ */
+export type Timestamp = Brand<number, 'Timestamp'>;
 
 export function asUUID(value: string): UUID {
   return value as UUID;
@@ -31,4 +49,8 @@ export function asSemVer(value: string): SemVer {
 
 export function asModuleId(value: string): ModuleId {
   return value as ModuleId;
+}
+
+export function asTimestamp(value: number): Timestamp {
+  return value as Timestamp;
 }

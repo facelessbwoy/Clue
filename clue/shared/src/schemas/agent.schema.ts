@@ -7,6 +7,8 @@
  */
 
 import { z } from 'zod';
+import { asCorrelationId, asEntityId, asUUID } from '../types/identifiers.js';
+import { timestampSchema } from './timestamp.schema.js';
 
 const restrictedPublicContractKeyValues = [
   'codexThreadId',
@@ -87,12 +89,12 @@ export const providerModelReferenceSchema = z
 
 export const agentSessionSummarySchema = z
   .object({
-    sessionId: z.string().min(1, 'Session ID must not be empty'),
+    sessionId: z.string().min(1, 'Session ID must not be empty').transform(asEntityId),
     title: z.string().min(1).optional(),
     status: agentSessionStatusSchema,
     modelRef: providerModelReferenceSchema.optional(),
-    createdAt: z.number().int().positive('createdAt must be a positive timestamp'),
-    updatedAt: z.number().int().positive('updatedAt must be a positive timestamp'),
+    createdAt: timestampSchema('createdAt must be a positive timestamp'),
+    updatedAt: timestampSchema('updatedAt must be a positive timestamp'),
   })
   .strict();
 
@@ -112,9 +114,9 @@ export const agentApprovalKindSchema = z.enum([
 
 export const agentApprovalSummarySchema = z
   .object({
-    approvalId: z.string().uuid('approvalId must be a valid UUID'),
-    sessionId: z.string().min(1, 'sessionId must not be empty'),
-    turnId: z.string().min(1, 'turnId must not be empty'),
+    approvalId: z.string().uuid('approvalId must be a valid UUID').transform(asUUID),
+    sessionId: z.string().min(1, 'sessionId must not be empty').transform(asEntityId),
+    turnId: z.string().min(1, 'turnId must not be empty').transform(asEntityId),
     itemId: z.string().min(1, 'itemId must not be empty'),
     kind: agentApprovalKindSchema,
     summary: z.string().min(1, 'summary must not be empty'),
@@ -124,15 +126,15 @@ export const agentApprovalSummarySchema = z
       .array(approvalDecisionSchema)
       .min(1, 'At least one allowed decision must be specified')
       .readonly(),
-    expiresAt: z.number().int().positive().optional(),
-    createdAt: z.number().int().positive(),
+    expiresAt: timestampSchema('expiresAt must be a positive timestamp').optional(),
+    createdAt: timestampSchema('createdAt must be a positive timestamp'),
   })
   .strict();
 
 export const submitApprovalDecisionRequestSchema = z
   .object({
-    sessionId: z.string().min(1, 'sessionId must not be empty'),
-    approvalId: z.string().uuid('approvalId must be a valid UUID'),
+    sessionId: z.string().min(1, 'sessionId must not be empty').transform(asEntityId),
+    approvalId: z.string().uuid('approvalId must be a valid UUID').transform(asUUID),
     decision: approvalDecisionSchema,
     reason: z.string().min(1).optional(),
   })
@@ -140,17 +142,17 @@ export const submitApprovalDecisionRequestSchema = z
 
 export const submitTurnRequestSchema = z
   .object({
-    sessionId: z.string().min(1, 'sessionId must not be empty'),
+    sessionId: z.string().min(1, 'sessionId must not be empty').transform(asEntityId),
     prompt: z.string().trim().min(1, 'prompt must not be empty'),
     modelRef: providerModelReferenceSchema.optional(),
-    correlationId: z.string().min(1).optional(),
+    correlationId: z.string().min(1).transform(asCorrelationId).optional(),
   })
   .strict();
 
 export const interruptTurnRequestSchema = z
   .object({
-    sessionId: z.string().min(1, 'sessionId must not be empty'),
-    turnId: z.string().min(1, 'turnId must not be empty'),
+    sessionId: z.string().min(1, 'sessionId must not be empty').transform(asEntityId),
+    turnId: z.string().min(1, 'turnId must not be empty').transform(asEntityId),
     reason: z.string().min(1).optional(),
   })
   .strict();
@@ -183,8 +185,8 @@ export const normalizedAgentItemSummarySchema = z
     kind: normalizedAgentItemKindSchema,
     status: agentItemLifecycleStatusSchema,
     summary: z.string().min(1).optional(),
-    startedAt: z.number().int().positive().optional(),
-    completedAt: z.number().int().positive().optional(),
+    startedAt: timestampSchema('startedAt must be a positive timestamp').optional(),
+    completedAt: timestampSchema('completedAt must be a positive timestamp').optional(),
   })
   .strict();
 
@@ -202,8 +204,8 @@ export const agentStreamEventTypeSchema = z.enum([
 
 export const agentStreamEventPayloadSchema = z
   .object({
-    sessionId: z.string().min(1, 'sessionId must not be empty'),
-    turnId: z.string().min(1).optional(),
+    sessionId: z.string().min(1, 'sessionId must not be empty').transform(asEntityId),
+    turnId: z.string().min(1).transform(asEntityId).optional(),
     itemId: z.string().min(1).optional(),
     itemKind: normalizedAgentItemKindSchema.optional(),
     eventType: agentStreamEventTypeSchema,
@@ -228,11 +230,11 @@ export const agentStreamEventPayloadSchema = z
 
 export const agentStreamEventEnvelopeSchema = z
   .object({
-    id: z.string().uuid('Event id must be a valid UUID'),
-    sessionId: z.string().min(1, 'sessionId must not be empty'),
+    id: z.string().uuid('Event id must be a valid UUID').transform(asUUID),
+    sessionId: z.string().min(1, 'sessionId must not be empty').transform(asEntityId),
     sequence: z.number().int().nonnegative().optional(),
-    timestamp: z.number().int().positive('timestamp must be a positive integer'),
-    correlationId: z.string().min(1).optional(),
+    timestamp: timestampSchema('timestamp must be a positive integer'),
+    correlationId: z.string().min(1).transform(asCorrelationId).optional(),
     payload: agentStreamEventPayloadSchema,
   })
   .strict();

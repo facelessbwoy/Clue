@@ -68,26 +68,15 @@ export class BackendRuntime implements LifecycleContract, HealthReporterContract
   }
 
   getState(): LifecycleState {
-    if (!this.isInitialized && this.host.lifecycle.getState() === 'CREATED') {
-      return 'uninitialized';
+    const hostState = this.host.lifecycle.getState();
+
+    // The host is the authority for every state it has entered. Before it has
+    // been started, the runtime only distinguishes "init() requested" from "fresh".
+    if (hostState === 'uninitialized') {
+      return this.isInitialized ? 'initialized' : 'uninitialized';
     }
 
-    const appState = this.host.lifecycle.getState();
-    switch (appState) {
-      case 'READY':
-        return 'running';
-      case 'STOPPED':
-        return 'stopped';
-      case 'INITIALIZING':
-        return 'initializing';
-      case 'STOPPING':
-        return 'stopping';
-      case 'FAILED':
-        return 'failed';
-      case 'CREATED':
-      default:
-        return 'initialized';
-    }
+    return hostState;
   }
 
   async check(): Promise<SystemHealthReport> {

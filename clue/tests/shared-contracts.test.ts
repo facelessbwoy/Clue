@@ -8,11 +8,14 @@ import {
   moduleMetadataSchema,
   eventEnvelopeSchema,
   systemHealthReportSchema,
+  LIFECYCLE_STATES,
+  LIFECYCLE_TRANSITIONS,
+  isValidLifecycleTransition,
   ClueError,
   ErrorCode,
   asModuleId,
   asSemVer,
-  asUUID,
+  type LifecycleState,
 } from '../shared/dist/index.js';
 
 describe('Shared Schemas & Contracts', () => {
@@ -141,6 +144,59 @@ describe('Shared Schemas & Contracts', () => {
 
       const result = systemHealthReportSchema.safeParse(validHealth);
       assert.equal(result.success, true);
+    });
+  });
+
+  describe('Lifecycle Contract', () => {
+    it('exports one lifecycle vocabulary with a total, frozen transition table', () => {
+      assert.deepEqual(
+        [...LIFECYCLE_STATES],
+        [
+          'uninitialized',
+          'initializing',
+          'initialized',
+          'starting',
+          'running',
+          'stopping',
+          'stopped',
+          'failed',
+        ]
+      );
+
+      assert.deepEqual(Object.keys(LIFECYCLE_TRANSITIONS).sort(), [...LIFECYCLE_STATES].sort());
+      assert.equal(Object.isFrozen(LIFECYCLE_TRANSITIONS), true);
+
+      for (const from of LIFECYCLE_STATES) {
+        const targets = LIFECYCLE_TRANSITIONS[from];
+        assert.equal(Object.isFrozen(targets), true);
+        for (const to of targets) {
+          assert.ok(
+            (LIFECYCLE_STATES as ReadonlyArray<string>).includes(to),
+            `${from} -> ${to} must target a declared state`
+          );
+        }
+      }
+
+      assert.deepEqual([...LIFECYCLE_TRANSITIONS.stopped], [], 'stopped must be terminal');
+      assert.deepEqual([...LIFECYCLE_TRANSITIONS.failed].sort(), ['stopped', 'stopping']);
+    });
+
+    it('exposes a transition predicate consistent with the table', () => {
+      for (const from of LIFECYCLE_STATES) {
+        for (const to of LIFECYCLE_STATES) {
+          assert.equal(
+            isValidLifecycleTransition(from, to),
+            LIFECYCLE_TRANSITIONS[from].includes(to),
+            `${from} -> ${to}`
+          );
+        }
+      }
+    });
+
+    it('rejects a state outside the vocabulary at compile time', () => {
+      // @ts-expect-error 'READY' is not part of the shared lifecycle vocabulary
+      const invalid: LifecycleState = 'READY';
+      assert.equal(invalid, 'READY');
     });
   });
 

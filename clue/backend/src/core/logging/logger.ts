@@ -2,7 +2,7 @@
  * Structured logger implementation with sensitive data redaction for CLUE.
  */
 
-import { ClueError, type SerializedClueError } from '@clue/shared';
+import { asTimestamp, ClueError, type SerializedClueError } from '@clue/shared';
 import { type LogLevel, shouldLog } from './log-level.js';
 
 export interface LogEntry {
@@ -107,7 +107,7 @@ export class Logger implements ILogger {
         code: 'CLUE_INTERNAL_ERROR',
         message: err.message,
         category: 'system',
-        timestamp: Date.now(),
+        timestamp: asTimestamp(Date.now()),
         ...(correlationId ? { correlationId } : {}),
       };
     } else if (err !== undefined) {
@@ -115,7 +115,7 @@ export class Logger implements ILogger {
         code: 'CLUE_INTERNAL_ERROR',
         message: String(err),
         category: 'system',
-        timestamp: Date.now(),
+        timestamp: asTimestamp(Date.now()),
         ...(correlationId ? { correlationId } : {}),
       };
     }

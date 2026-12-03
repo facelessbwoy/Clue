@@ -13,7 +13,7 @@ backend/src/
 ├── core/
 │   ├── container/        # Lightweight DI container with cycle detection & LIFO disposal
 │   ├── registry/         # ModuleRegistry validating metadata and duplicate protection
-│   ├── modules/          # ModuleManager, topological DependencyResolver & rollback LifecycleManager
+│   ├── modules/          # ModuleManager, module-contract, topological DependencyResolver & rollback LifecycleManager
 │   ├── events/           # Typed EventBus with error isolation and envelope validation
 │   ├── configuration/    # Zod-backed ConfigLoader and safe environment variable parser
 │   └── logging/          # Structured Logger with sensitive credential redaction & child contexts
@@ -42,7 +42,7 @@ The CLUE container (`core/container/`) provides explicit, type-safe dependency i
 
 Modules (`core/modules/`) are self-contained subsystems implementing `IClueModule`:
 
-* **Registration & Validation**: Metadata is validated against `moduleMetadataSchema` (`@clue/shared`).
+* **Registration & Validation**: Metadata is validated against `moduleMetadataSchema` (`@clue/shared`). A module whose metadata violates the schema is rejected with `ClueError` (`CLUE_VALIDATION_ERROR`) and never enters the registry.
 * **Topological Sort**: `DependencyResolver` validates declared dependencies and executes Kahn's algorithm to ensure dependencies start before dependents.
 * **Failure Isolation & Automatic Rollback**:
   * If a module fails during `init()`, all previously initialized modules are disposed in reverse order.
@@ -72,14 +72,44 @@ The `EventBus` (`core/events/`) implements asynchronous, typed messaging:
 
 ## 6. Application Host Lifecycle
 
-The application transitions through a deterministic state machine:
+The application uses the lifecycle vocabulary and transition table owned by
+`@clue/shared` (`shared/src/contracts/lifecycle.ts`). The table is the single
+authority: `ApplicationLifecycle`, `ModuleManager`, and the frontend runtime all
+transition through `isValidLifecycleTransition()`, and an invalid transition
+throws `ClueError` with `CLUE_LIFECYCLE_TRANSITION_INVALID`.
+
+States: `uninitialized`, `initializing`, `initialized`, `starting`, `running`,
+`stopping`, `stopped`, `failed`.
 
 ```
-CREATED -> INITIALIZING -> READY -> STOPPING -> STOPPED
-    \             \          \         /
-     -----------------> FAILED <-------
+uninitialized ─▶ initializing ─▶ initialized ─▶ starting ─▶ running ─▶ stopping ─▶ stopped
 ```
 
+Every state except `stopped` may also go to `failed`; `uninitialized` may go
+directly to `stopping`. The table below is authoritative:
+
+| From | Allowed targets |
+| :--- | :--- |
+| `uninitialized` | `initializing`, `stopping`, `failed` |
+| `initializing` | `initialized`, `failed` |
+| `initialized` | `starting`, `stopping`, `failed` |
+| `starting` | `running`, `failed` |
+| `running` | `stopping`, `failed` |
+| `stopping` | `stopped`, `failed` |
+| `stopped` | — (terminal) |
+| `failed` | `stopping`, `stopped` |
+
+* **Startup**: `host.start()` performs `initializing -> initialized -> starting -> running`.
+  If a module fails to initialize or activate, the host rolls back, records `failed`,
+  and runs the graceful shutdown sequence so the host ends in `stopped`.
+* **Shutdown**: `stop()` is accepted from `uninitialized`, `initialized`, `running`,
+  and `failed`; a host that was never started is still shut down and disposed
+  deterministically, and `stopped` is terminal. `initializing` and `starting` are
+  transient states inside a `start()` call and cannot be interrupted by a stop; a
+  component that aborts during them records `failed` first.
+* **Module states**: modules refine the shared vocabulary with the backend-only phases
+  `activating`, `active`, `deactivating`, `deactivated`, and `disposed`
+  (`ModuleLifecycleState` in `core/modules/module-contract.ts`).
 * **Graceful Shutdown**: `ShutdownManager` executes registered shutdown hooks in reverse registration order (LIFO) within a configurable timeout (default 5000ms).
 * **Idempotency**: Calling `host.stop()` or `shutdown()` multiple times is idempotent and returns the active shutdown promise.
 

@@ -1,0 +1,11 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "./src",
+    "outDir": "./dist",
+    "tsBuildInfoFile": "./tsconfig.test.tsbuildinfo"
+  },
+  "references": [{ "path": "../shared" }, { "path": "./tsconfig.json" }],
+  "include": ["src/tests/**/*"],
+  "exclude": ["node_modules", "dist"]
+}

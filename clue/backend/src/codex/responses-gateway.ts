@@ -87,11 +87,12 @@ export class CodexResponsesGateway {
   }
 
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (req.method === 'GET' && req.url === '/v1/models') {
-      sendJson(res, 401, { error: { message: 'Authentication required', type: 'authentication_error' } });
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      sendJson(res, 405, { error: { message: 'Method not allowed', type: 'invalid_request_error' } });
       return;
     }
-    if (req.method !== 'POST' || req.url !== '/v1/responses') {
+    if ((req.method === 'GET' && req.url !== '/v1/models') ||
+        (req.method === 'POST' && req.url !== '/v1/responses')) {
       sendJson(res, 404, { error: { message: 'Not found', type: 'invalid_request_error' } });
       return;
     }
@@ -99,6 +100,10 @@ export class CodexResponsesGateway {
     const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
     const registration = [...this.registrations.values()].find((entry) => safeEqual(entry.token, token));
     if (!registration) { sendJson(res, 401, { error: { message: 'Authentication failed', type: 'authentication_error' } }); return; }
+    if (req.method === 'GET') {
+      sendJson(res, 200, { object: 'list', data: [{ id: registration.modelId, object: 'model', created: 0, owned_by: registration.providerId }] });
+      return;
+    }
 
     try {
       const request = await readBody(req, this.maxBodyBytes);

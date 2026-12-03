@@ -1,8 +1,8 @@
-# Documentation example only: no NVIDIA integration or assets are provided.
-id: nim
+# Documentation example only: its local logo asset is not supplied.
+id: nvidia
 name: NVIDIA NIM
 version: 0.1.0
-description: Example future provider module
+description: Example provider manifest
 logo:
   type: asset
   value: ./assets/logo.svg

@@ -14,7 +14,7 @@ const env = { NVIDIA_NIM_API_KEY: key, NVIDIA_NIM_MODEL_OPTIONS: JSON.stringify(
 const request = { modelId: 'vendor/text', messages: [{ role: 'user' as const, content: 'hello' }] };
 const originalFetch = globalThis.fetch;
 function response(value: unknown, status = 200): Response { return new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } }); }
-async function runtime(): Promise<ProviderRuntime> { const r = new ProviderRuntime({ env }); await r.start(); assert.equal(r.isAvailable('nim'), true, JSON.stringify(r.listStatuses())); return r; }
+async function runtime(): Promise<ProviderRuntime> { const r = new ProviderRuntime({ env }); await r.start(); assert.equal(r.isAvailable('nvidia'), true, JSON.stringify(r.listStatuses())); return r; }
 function safeError(error: unknown, code: string): boolean { assert.ok(error instanceof ProviderError); const text = JSON.stringify(error.toSerializable()); assert.equal(error.code, code); assert.equal(text.includes(key), false); assert.equal(text.includes('raw-private-body'), false); return true; }
 
 describe('NVIDIA NIM', () => {
@@ -34,7 +34,7 @@ describe('NVIDIA NIM', () => {
     assert.equal(nimConfigSchema.safeParse(resolveConfig({ NVIDIA_NIM_API_KEY: key, NVIDIA_NIM_BASE_URL: 'http://bad.example/v1' })).success, false);
     assert.equal(nimConfigSchema.safeParse(resolveConfig({ NVIDIA_NIM_API_KEY: key, NVIDIA_NIM_MODEL_OPTIONS: '{' })).success, false);
     const missing = new ProviderRuntime({ env: {} }); await missing.start();
-    assert.equal(missing.isAvailable('nim'), false); assert.match(JSON.stringify(missing.listStatuses()), /CONFIGURATION/); assert.match(JSON.stringify(missing.listStatuses()), /credentials are missing or invalid/); await missing.dispose();
+    assert.equal(missing.isAvailable('nvidia'), false); assert.match(JSON.stringify(missing.listStatuses()), /CONFIGURATION/); assert.match(JSON.stringify(missing.listStatuses()), /credentials are missing or invalid/); await missing.dispose();
     const r = await runtime(); assert.equal(JSON.stringify(r).includes(key), false); await r.dispose();
   });
   it('discovers only exact catalog matches with explicit text-only modalities, caches and refreshes', async () => {
@@ -49,9 +49,9 @@ describe('NVIDIA NIM', () => {
       return response({ artifact: { publisher: 'vendor', displayName: name, description: `| **Context Length** | 4096 tokens |\n| **Total Parameters** | 7B |\n- **Input Type(s):** Text\n- **Output Type(s):** ${out}\n`, shortDescription: 'example', labels: ['reasoning'], updatedDate: '2026-01-01T00:00:00Z' } });
     }) as typeof fetch;
     const r = await runtime(); try {
-      const provider = r.get('nim')!;
+      const provider = r.get('nvidia')!;
       const [models, other] = await Promise.all([provider.listModels(), provider.listModels()]);
-      assert.deepEqual(models, other); assert.equal(inventories, 1); assert.equal(searches, 1);
+      assert.deepEqual(models, other); assert.equal(inventories, 1); assert.equal(searches, 2);
       assert.equal(models.length, 1); assert.equal(models[0]?.id, 'vendor/text'); assert.equal(models[0]?.limits?.contextWindow, 4096); assert.equal(models[0]?.parameters, '7B'); assert.equal(models[0]?.capabilities.reasoning, undefined); assert.equal(models[0]?.capabilities.streaming, true); assert.equal(models[0]?.capabilities.toolCalling, false);
       models[0]!.name = 'changed'; assert.equal((await provider.listModels())[0]?.name, 'text');
       await provider.listModels({ refresh: true }); assert.equal(inventories, 2);
@@ -60,11 +60,40 @@ describe('NVIDIA NIM', () => {
       await assert.rejects(provider.listModels({ refresh: true }), (e) => safeError(e, 'PROVIDER_UNAVAILABLE'));
     } finally { await r.dispose(); globalThis.fetch = originalFetch; }
   });
+  it('searches beyond the public catalogue wildcard cap using documented inventory and NGC shapes', async () => {
+    // Shape based on the public NGC endpoint and NVIDIA model card, not an authenticated live test.
+    const model = 'nvidia/nemotron-3.5-lightning-30b-a3b';
+    const resource = { resourceType: 'ENDPOINT', orgName: 'qc69jvmznzxy', name: 'nemotron-3.5-lightning-30b-a3b', displayName: 'nemotron-3.5-lightning-30b-a3b', labels: [{ key: 'publisher', values: ['nvidia'], unresolvedValues: ['nvidia'] }] };
+    const searches: string[] = [];
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith('/models')) return response({ object: 'list', data: [{ id: model, object: 'model', created: 735790403, owned_by: 'nvidia' }, { id: model, object: 'model', created: 735790403, owned_by: 'nvidia' }] });
+      if (url.pathname.includes('/search/')) {
+        const q = JSON.parse(url.searchParams.get('q')!) as { query: string }; searches.push(q.query);
+        if (q.query === '*') {
+          const capped = Array.from({ length: 100 }, (_, i) => ({ orgName: 'qc69jvmznzxy', name: `other-${i}`, displayName: `other-${i}`, labels: [{ key: 'publisher', values: ['nvidia'] }] }));
+          return response({ resultTotal: 100, resultPageTotal: 1, results: [{ groupValue: '_scored', resources: capped.slice(0, 5) }, { groupValue: 'ENDPOINT', resources: capped }] });
+        }
+        return response({ resultTotal: 1, resultPageTotal: 1, results: [{ groupValue: '_scored', resources: [resource] }, { groupValue: 'ENDPOINT', resources: [resource] }] });
+      }
+      return response({ artifact: { name: resource.name, publisher: 'nvidia', displayName: resource.displayName, description: '| **Total Parameters** | 30B (3B active) |\n| **Context Length** | Up to 1M tokens |\n- **Input Type(s):** Text\n- **Output Type(s):** Text\n', shortDescription: 'Text generation model', updatedDate: '2026-08-11T12:16:36.092Z', labels: ['Text-to-Text'] } });
+    }) as typeof fetch;
+    const r = await runtime(); try {
+      const models = await r.get('nvidia')!.listModels();
+      assert.deepEqual(searches, ['*', 'nemotron-3.5-lightning-30b-a3b']);
+      assert.equal(models.length, 1); assert.equal(models[0]?.id, model); assert.equal(models[0]?.providerId, 'nvidia');
+      assert.deepEqual(models[0]?.inputModalities, ['text']); assert.deepEqual(models[0]?.outputModalities, ['text']);
+      assert.equal(models[0]?.parameters, '30B (3B active)');
+      assert.equal(models[0]?.capabilities.streaming, undefined);
+      assert.equal(nimCodexCompatibility(model).provider.providerId, 'nvidia');
+      assert.equal(r.get('nim'), undefined);
+    } finally { await r.dispose(); globalThis.fetch = originalFetch; }
+  });
   it('sends validated chat options and separates reasoning and usage', async () => {
     let payload: Record<string, unknown> = {};
     globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => { payload = JSON.parse(String(init?.body)); return response({ choices: [{ message: { content: 'answer', reasoning_content: 'thought' } }], usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 } }); }) as typeof fetch;
     const r = await runtime(); try {
-      const p = r.get('nim')!;
+      const p = r.get('nvidia')!;
       assert.deepEqual(await p.completeChat!({ ...request, temperature: 1, topP: .95, maxOutputTokens: 16384, enableThinking: true, reasoningBudget: 16384 }), { content: 'answer', reasoning: 'thought', usage: { inputTokens: 2, outputTokens: 3, totalTokens: 5 } });
       assert.equal(payload.reasoning_budget, 16384); assert.deepEqual(payload.chat_template_kwargs, { enable_thinking: true });
       await assert.rejects(p.completeChat!({ ...request, modelId: 'other', enableThinking: true }), (e) => safeError(e, 'PROVIDER_REQUEST_ERROR'));
@@ -78,7 +107,7 @@ describe('NVIDIA NIM', () => {
     const bytes = new TextEncoder().encode(data);
     globalThis.fetch = (async () => new Response(new ReadableStream({ start(controller) { for (const byte of bytes) controller.enqueue(Uint8Array.of(byte)); controller.close(); } }))) as typeof fetch;
     const r = await runtime(); try {
-      const p = r.get('nim')!; const events = []; for await (const event of p.streamChat!(request)) events.push(event);
+      const p = r.get('nvidia')!; const events = []; for await (const event of p.streamChat!(request)) events.push(event);
       assert.deepEqual(events, [{ type: 'reasoning', text: '思' }, { type: 'text', text: 'yes' }, { type: 'usage', usage: { totalTokens: 3 } }]);
       globalThis.fetch = (async () => new Response('data: {"choices":[]}\n\n')) as typeof fetch;
       await assert.rejects(async () => { for await (const _ of p.streamChat!(request)) { /* drain */ } }, (e) => safeError(e, 'PROVIDER_RESPONSE_ERROR'));
@@ -87,7 +116,7 @@ describe('NVIDIA NIM', () => {
   it('normalizes timeouts and cancellation and does not assume Codex compatibility', async () => {
     globalThis.fetch = ((_input: string | URL | Request, init?: RequestInit) => new Promise((_resolve, reject) => { init?.signal?.addEventListener('abort', () => reject(new Error(key)), { once: true }); if (init?.signal?.aborted) reject(new Error(key)); })) as typeof fetch;
     const r = await runtime(); try {
-      const p = r.get('nim')!;
+      const p = r.get('nvidia')!;
       await assert.rejects(p.completeChat!({ ...request, timeoutMs: 10 }), (e) => safeError(e, 'PROVIDER_TIMEOUT'));
       const controller = new AbortController(); controller.abort();
       await assert.rejects(p.completeChat!({ ...request, signal: controller.signal }), (e) => safeError(e, 'PROVIDER_REQUEST_ERROR'));

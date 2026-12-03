@@ -13,7 +13,7 @@ const detailSchema = z.object({ artifact: z.object({ publisher: z.string(), disp
 function textOnlyCard(description: string): boolean {
   // Accept only explicit, unambiguous input and output type lines; do not infer from IDs.
   const read = (direction: string) => {
-    const matches = [...description.matchAll(new RegExp(`^\\s*[-*]?\\s*\\*\\*${direction}\\s+Type\\(s\\):\\*\\*\\s*([^\\n]+)`, 'gim'))];
+    const matches = [...description.matchAll(new RegExp(`^[ \\t]*[-*]?[ \\t]*\\*\\*${direction}[ \\t]+Type\\(s\\):\\*\\*[ \\t]*([^\\r\\n]+)`, 'gim'))];
     return matches.length === 1 ? matches[0]?.[1]?.trim().toLowerCase() : undefined;
   };
   return read('Input') === 'text' && read('Output') === 'text';
@@ -40,26 +40,43 @@ export class NimModels {
     const ids = new Set(inventoryById.keys());
     const matches = new Map<string, string>();
     const ambiguous = new Set<string>();
-    let total = 0;
-    for (let page = 0; page < 50; page++) {
-      const q = JSON.stringify({ query: '*', filters: [{ field: 'orgName', value: CATALOG_ORG }], page, pageSize: 200 });
-      const result = searchSchema.safeParse(await jsonRequest(`${CATALOG}/search/catalog/resources/ENDPOINT?q=${encodeURIComponent(q)}`, { Accept: 'application/json' }));
-      if (!result.success) throw { code: 'INVALID_RESPONSE' };
-      const resources = result.data.results.filter((group) => group.groupValue === 'ENDPOINT').flatMap((group) => group.resources);
-      for (const entry of resources) {
-        const publisher = entry.publisher ?? entry.labels?.find((label) => label.key === 'publisher')?.values[0];
-        if (!publisher || !entry.displayName) continue;
-        const id = `${publisher}/${entry.displayName}`;
-        if (entry.orgName === CATALOG_ORG && ids.has(id) && safeSlug(entry.name)) {
-          const prior = matches.get(id);
-          if (prior && prior !== entry.name) { matches.delete(id); ambiguous.add(id); }
-          else if (!ambiguous.has(id)) matches.set(id, entry.name);
-        }
+    const addResource = (entry: z.infer<typeof searchSchema>['results'][number]['resources'][number]) => {
+      const publishers = entry.labels?.filter((label) => label.key === 'publisher').flatMap((label) => label.values) ?? [];
+      const publisher = entry.publisher ?? (publishers.length === 1 ? publishers[0] : undefined);
+      if (!publisher || !entry.displayName) return;
+      const id = `${publisher}/${entry.displayName}`;
+      if (entry.orgName !== CATALOG_ORG || !ids.has(id) || !safeSlug(entry.name)) return;
+      const prior = matches.get(id);
+      if (prior && prior !== entry.name) { matches.delete(id); ambiguous.add(id); }
+      else if (!ambiguous.has(id)) matches.set(id, entry.name);
+    };
+    const search = async (query: string) => {
+      let total = 0;
+      for (let page = 0; page < 50; page++) {
+        const q = JSON.stringify({ query, filters: [{ field: 'orgName', value: CATALOG_ORG }], page, pageSize: 200 });
+        const result = searchSchema.safeParse(await jsonRequest(`${CATALOG}/search/catalog/resources/ENDPOINT?q=${encodeURIComponent(q)}`, { Accept: 'application/json' }));
+        if (!result.success) throw { code: 'INVALID_RESPONSE' };
+        const resources = result.data.results.filter((group) => group.groupValue === 'ENDPOINT').flatMap((group) => group.resources);
+        for (const entry of resources) addResource(entry);
+        total += resources.length;
+        if (total >= result.data.resultTotal) return;
+        if (!resources.length || page === 49) throw { code: 'INVALID_RESPONSE' };
       }
-      total += resources.length;
-      if (total >= result.data.resultTotal) break;
-      if (!resources.length || page === 49) throw { code: 'INVALID_RESPONSE' };
-    }
+    };
+    await search('*');
+    // NGC's wildcard search may cap resultTotal at 100. Search unmatched inventory
+    // names separately, then still require an exact publisher/display-name match.
+    // The name is used only as a search term, never as modality or capability evidence.
+    const missing = [...ids].filter((id) => !matches.has(id) && !ambiguous.has(id));
+    let searchCursor = 0;
+    const searchWorker = async () => {
+      while (searchCursor < missing.length) {
+        const id = missing[searchCursor++]!;
+        const parts = id.split('/');
+        if (parts.length === 2 && parts[1]!.length <= 200 && safeSlug(parts[1]!)) await search(parts[1]!);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(6, missing.length) }, () => searchWorker()));
     const result: ProviderModel[] = [];
     const entries = [...matches.entries()].sort(([a], [b]) => a.localeCompare(b));
     let cursor = 0;
@@ -76,7 +93,7 @@ export class NimModels {
         const contextMatch = card.description?.match(/^\s*\|\s*\*\*Context Length\*\*\s*\|\s*(?:Up to\s*)?([\d,]+)\s*(tokens?)\s*\|/im);
         const contextWindow = contextMatch ? Number(contextMatch[1]!.replace(/,/g, '')) : undefined;
         const updated = card.updatedDate && !Number.isNaN(Date.parse(card.updatedDate)) ? new Date(card.updatedDate).toISOString() : undefined;
-        result.push({ id, providerId: 'nim', name: card.displayName,
+        result.push({ id, providerId: 'nvidia', name: card.displayName,
           ...(card.shortDescription?.trim() ? { description: card.shortDescription.trim() } : {}),
           ...(parameters ? { parameters } : {}),
           inputModalities: ['text'], outputModalities: ['text'], availability: 'listed', source: 'nvidia-catalog',

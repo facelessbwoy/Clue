@@ -93,6 +93,8 @@ CLUE establishes OpenAI Codex (`codex app-server`) as its **exclusive AI agent o
   - [Master Implementation Roadmap (Phases 5–14)](./MASTER_ROADMAP.md)
   - [ADR-001: Codex App Server Selection](./ADR_001_CODEX_APP_SERVER.md)
   - [Codex Integration Architecture](./CODEX_INTEGRATION_ARCHITECTURE.md)
+  - [Codex Protocol Verification Report (Phase 5)](./CODEX_PROTOCOL_VERIFICATION.md)
+  - [Codex Protocol Conformance](./CODEX_PROTOCOL_CONFORMANCE.md)
 
 ---
 

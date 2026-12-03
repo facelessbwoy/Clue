@@ -42,7 +42,7 @@ interface ExitResult {
 }
 
 interface Waiter {
-  readonly predicate: (event: HarnessEvent) => boolean;
+  readonly predicate: (event: HarnessEvent, events: ReadonlyArray<HarnessEvent>) => boolean;
   readonly resolve: (event: HarnessEvent) => void;
   readonly timer: NodeJS.Timeout;
 }
@@ -111,9 +111,45 @@ class DevRunnerHarness {
       }, WAIT_TIMEOUT_MS);
 
       const waiter: Waiter = {
-        predicate,
+        predicate: (event) => predicate(event),
         resolve: (event) => {
           resolveEvent(event as T);
+        },
+        timer,
+      };
+      this.waiters.add(waiter);
+    });
+  }
+
+  /**
+   * Resolves once at least `expected` matching events have been received.
+   *
+   * `waitFor` resolves on the first match, including one that arrived earlier, so it
+   * cannot synchronize on repeated signals that produce identical output. This variant
+   * counts matches, so the second and third deferred notices are awaited as new events.
+   */
+  waitForCount(
+    description: string,
+    predicate: (event: HarnessEvent) => boolean,
+    expected: number
+  ): Promise<void> {
+    if (count(this.events, predicate) >= expected) {
+      return Promise.resolve();
+    }
+
+    return new Promise<void>((resolveCount, rejectCount) => {
+      const timer = setTimeout(() => {
+        this.waiters.delete(waiter);
+        rejectCount(
+          new Error(`Timed out waiting for ${expected} × ${description}.\n${this.diagnostics()}`)
+        );
+      }, WAIT_TIMEOUT_MS);
+
+      const waiter: Waiter = {
+        predicate: (_event, events) => count(events, predicate) >= expected,
+        resolve: () => {
+          clearTimeout(timer);
+          resolveCount();
         },
         timer,
       };
@@ -162,7 +198,7 @@ class DevRunnerHarness {
   private receive(event: HarnessEvent): void {
     this.events.push(event);
     for (const waiter of [...this.waiters]) {
-      if (waiter.predicate(event)) {
+      if (waiter.predicate(event, this.events)) {
         clearTimeout(waiter.timer);
         this.waiters.delete(waiter);
         waiter.resolve(event);
@@ -434,12 +470,14 @@ describe('Development runner signal coordination', () => {
     try {
       await harness.waitFor('the init barrier', isGate('init'));
 
+      // The first and third signals are both SIGTERM and log the same message, so each
+      // wait must count notices instead of resolving on the one that already arrived.
       harness.signal('SIGTERM');
-      await harness.waitFor('the first deferred notice', isLog(/Received SIGTERM during startup/));
+      await harness.waitForCount('the first deferred notice', isLog(/during startup/), 1);
       harness.signal('SIGINT');
-      await harness.waitFor('the second deferred notice', isLog(/Received SIGINT during startup/));
+      await harness.waitForCount('the second deferred notice', isLog(/during startup/), 2);
       harness.signal('SIGTERM');
-      await harness.waitFor('the third deferred notice', isLog(/Received SIGTERM during startup/));
+      await harness.waitForCount('the third deferred notice', isLog(/during startup/), 3);
 
       assert.equal(count(harness.received, isPlatformEvent('stop-entered')), 0);
 

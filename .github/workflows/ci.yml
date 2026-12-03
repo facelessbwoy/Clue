@@ -44,7 +44,10 @@ jobs:
         run: npm ci
 
       - name: Generate pinned Codex protocol schemas
-        run: npm --workspace=@clue/backend run codex:generate-schemas
+        run: |
+          npm --workspace=@clue/backend run codex:generate-schemas
+          # Fails when the handwritten Codex wire contracts drift from the pinned schemas.
+          npm --workspace=@clue/backend run codex:check-conformance
 
       - name: Build all projects and verify shared declarations
         run: npm run build

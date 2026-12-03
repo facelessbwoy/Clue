@@ -98,7 +98,7 @@ clue/backend/src/services/orchestration/codex/
 | `process/process-manager.ts` | Supervises a single `codex app-server` child process with isolated `CODEX_HOME`, controlled allowlisted environment (platform API key + scoped MCP token), graceful shutdown (`SIGTERM` + drain timeout -> `SIGKILL`), and exit diagnostics. |
 | `process/process-pool.ts` | Enforces **one `codex app-server` process + isolated `CODEX_HOME` per CLUE user**. Enforces global/per-user limits, runs idle TTL cleanup, and tracks per-user memory/CPU/turn resource accounting. |
 | `transport/stdio-jsonl-transport.ts` | Reads/writes newline-delimited JSON objects on `stdin`/`stdout` with backpressure handling and structured capture of `stderr` via CLUE `ILogger`. |
-| `protocol/json-rpc-client.ts` | Manages monotonic JSON-RPC request IDs, correlates responses, distinguishes server-originated requests (has `id` + `method`) from notifications (`method` only), enforces request timeouts, and handles `-32001` overload backoff for idempotent/safe operations. |
+| `protocol/json-rpc-client.ts` | Manages monotonic JSON-RPC request IDs, correlates responses, distinguishes server-originated requests (has `id` + `method`) from notifications (`method` only), enforces request timeouts, and handles `-32001` overload responses (Phase 7; the pinned protocol defines no retry semantics, so backoff is limited to idempotent/safe operations). |
 | `protocol/handshake.ts` | Enforces `uninitialized -> initializing -> ready -> closed` protocol state per process; guarantees no `thread/*` or `turn/*` message is sent before `initialize` + `initialized` complete. |
 | `session/thread-coordinator.ts` | Owns the authoritative mapping `{ clueSessionId, ownerUserId, workspaceRoot, codexThreadId, codexSessionId }`. Executes `thread/start`, `thread/resume`, `thread/fork`, `thread/archive` after verifying user ownership and workspace authorization. |
 | `session/turn-coordinator.ts` | Tracks active `codexTurnId` per `codexThreadId`, enforces concurrency limits per user/thread, invokes `turn/start` and `turn/interrupt`, records turn/token metering, and deduplicates late notifications. |
@@ -260,15 +260,16 @@ codex app-server       JsonRpcClient        ApprovalCoordinator      CLUE EventB
 
 ## 7. Deliverable 6 — Protocol Compatibility & Versioning Strategy
 
-1. **Pinned Binary Dependency:** Phase 5 will pin an explicit `@openai/codex` version range in `backend/package.json` (or validated system binary contract) and run `codex app-server generate-json-schema` in CI to detect protocol drift.
+1. **Pinned Binary Dependency:** Phase 5 pins the exact `@openai/codex` version (`0.173.0`) in `backend/package.json` and runs `codex app-server generate-json-schema` in CI to detect protocol drift. Immediately after generation CI runs `codex:check-conformance`, which compares the handwritten contracts with the generated schemas and fails on any undeclared difference (`docs/CODEX_PROTOCOL_CONFORMANCE.md`).
 2. **Startup Compatibility Gate (`compatibility.ts`):**
    - Before marking the Codex module `active`, probe binary presence and version (`codex --version`) or verify during first lazy/eager process start.
    - During `initialize`, explicitly send:
      - `clientInfo: { name: 'clue_backend', title: 'CLUE Platform', version: config.version }`
-     - `capabilities: { experimentalApi: false, optOutNotificationMethods: [...] }` (unless explicitly enabled via validated config).
+     - `capabilities: { experimentalApi: false, requestAttestation: false, optOutNotificationMethods: [...] }` (unless explicitly enabled via validated config).
+     - The capabilities object is closed by `codexHandshakeCapabilitiesSchema`: `requiredHumanApproval`, `explicitGatewayOauth`, `mcpServerOpenaiFormElicitation`, and `extensions` are never advertised, so the pinned server must never route `humanCommand` approvals to CLUE (`isCodexCommandApprovalKindSupported`, `validateCodexCommandApprovalDecision`).
    - Inspect server `initialize` response (`userAgent`, capabilities) and log sanitized compatibility metadata.
 3. **Wire Normalization:** JSON-RPC parser tolerates missing `"jsonrpc": "2.0"` on incoming JSONL frames (standard in `codex app-server`) while emitting compliant JSON-RPC objects.
-4. **Unknown Event / Field Tolerance:** Unknown notification methods or additive experimental fields on incoming messages are logged at `debug` level and ignored rather than crashing the active turn stream, unless required core fields fail Zod validation.
+4. **Unknown Event / Field Tolerance:** Unknown notification methods or additive members on incoming messages are logged at `debug` level and ignored rather than crashing the active turn stream, unless required core fields fail Zod validation. This mirrors the pinned server, whose envelope structs do not deny unknown fields; CLUE's envelope contracts preserve unknown members instead of rejecting them. The untagged variant order (`Request`, `Notification`, `Response`, `Error`) is protocol-significant and is enforced by the conformance check.
 
 ---
 
@@ -379,7 +380,7 @@ CLUE separates **Application Session** (user-facing durable workspace conversati
 | **Codex binary missing / startup failure** | `spawn` `error` event or non-zero immediate exit | `ProcessManager` + `ErrorTranslator` | Fail module start or fail request immediately with `ClueError(INITIALIZATION_FAILED / INTERNAL_ERROR)`. **No fallback engine.** |
 | **Handshake (`initialize`) timeout or rejection** | Handshake timer / JSON-RPC error | `Handshake` + `ProcessManager` | Terminate child process cleanly (`SIGTERM` -> `SIGKILL`), translate to `ClueError`. |
 | **Invalid JSONL / malformed wire message** | JSON parse catch or Zod validation failure | `StdioJsonlTransport` / `WireSchemas` | Log redacted diagnostic warning, fail correlated pending request (if `id` matches) or emit `codex.protocol.warning`. Do not crash unrelated sessions. |
-| **JSON-RPC `-32001` (Server overloaded)** | Error code `-32001` in response | `JsonRpcClient` | Bounded exponential backoff with jitter ONLY for safe/pre-execution requests (e.g., `model/list`, `thread/read`). **Do NOT blindly retry `turn/start`** if execution status is uncertain—surface `ClueError(TIMEOUT / SERVICE_UNAVAILABLE)` so user avoids duplicate turns. |
+| **JSON-RPC `-32001` (Server overloaded)** | Error code `-32001` in response | `JsonRpcClient` | Verified in the pinned source: the server emits `-32001` with `data: null` when it rejects a request before it reaches a handler (for example a full inbound request queue) and defines no retry, backoff, or idempotency metadata. Phase 5 records the code only (`CODEX_JSON_RPC_ERROR_CODES.overloaded`). Phase 7 may add bounded exponential backoff with jitter ONLY for safe/pre-execution requests (e.g., `model/list`, `thread/read`). **Do NOT blindly retry `turn/start`** if execution status is uncertain—surface `ClueError(TIMEOUT / SERVICE_UNAVAILABLE)` so user avoids duplicate turns. |
 | **Request timeout** | Per-request timeout timer in `JsonRpcClient` | `JsonRpcClient` | Reject pending promise with `ClueError(TIMEOUT)` and remove correlation entry. For `turn/start`, issue `turn/interrupt` best-effort if `codexTurnId` was known, else mark session uncertain and force `thread/resume` check. |
 | **Unexpected process exit / crash mid-turn** | `child.on('exit')` | `ProcessManager` + `TurnCoordinator` | Fail all pending RPC calls and active turns on that process with `ClueError`, reject pending approvals, emit `codex.session.disconnected`, mark session `suspended`/`error`. Next turn spawns fresh process and attempts `thread/resume`. |
 | **Process idle TTL eviction or quota exceeded** | `ProcessPool` idle reaper / admission check | `ProcessPool` | Idle processes with no active turns transition sessions cleanly to `suspended` (`codexThreadId` + `codexSessionId` preserved); quota exceedance returns `ClueError(RESOURCE_EXHAUSTED)`. |
@@ -542,7 +543,7 @@ export interface CodexUsageAttributionRecord {
 Each step is independently buildable and unit-testable (mocking `CodexTransport` / fake child streams before integrating the real `codex` binary):
 
 1. **Step 1 — Pinned Binary Verification, Shared Contracts & Backend Port Reconciliation**
-   - Pin `@openai/codex` version, run `codex app-server generate-json-schema`, and verify exact `OPENAI_API_KEY` / `CODEX_API_KEY` / `$CODEX_HOME/auth.json` precedence and `thread/fork` (`thread.id` vs `thread.sessionId`) payload structure on the pinned binary.
+   - Pin `@openai/codex` version, run `codex app-server generate-json-schema` and the `codex:check-conformance` gate, and verify exact `OPENAI_API_KEY` / `CODEX_API_KEY` / `$CODEX_HOME/auth.json` precedence and `thread/fork` (`thread.id` vs `thread.sessionId`) payload structure on the pinned binary.
    - Add `shared/src/contracts/agent.ts` and `shared/src/schemas/agent.schema.ts` (containing only `clueSessionId` / `turnId`, zero Codex internal IDs).
    - Reconcile `backend/src/api/index.ts` with `CodexOrchestratorPort`, `ExecutionPrincipal`, and `ApprovalDecision`.
    - *Test:* Zod schema validation tests in `clue/tests/`.

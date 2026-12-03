@@ -687,6 +687,38 @@ describe('Backend Codex Protocol Verification & Compatibility Contracts', () => 
     // An offered value cannot expand the kind's own allowed set.
     assert.equal(validateCodexCommandApprovalDecision('writeStdin', 'decline', capable, { availableDecisions: ['decline'] }).ok, false);
     assert.equal(validateCodexCommandApprovalDecision('humanCommand', exec, capable, { availableDecisions: [exec] }).ok, false);
+
+    // The public guard must bind the supplied params to the kind argument.
+    assert.equal(
+      validateCodexCommandApprovalDecision('command', 'acceptForSession', capable, {
+        kind: 'writeStdin',
+        availableDecisions: ['acceptForSession'],
+      }).ok,
+      false,
+      'a writeStdin request cannot be validated using the broader command decision set'
+    );
+    assert.equal(
+      validateCodexCommandApprovalDecision('writeStdin', 'accept', capable, {
+        kind: 'command',
+        availableDecisions: ['accept'],
+      }).ok,
+      false,
+      'a command request cannot be validated using the writeStdin decision set'
+    );
+    assert.equal(
+      validateCodexCommandApprovalDecision('command', 'accept', capable, {}).ok,
+      true,
+      'an omitted request kind defaults to command'
+    );
+    for (const invalidRequestKind of ['unknown', null, 1, {}]) {
+      assert.equal(
+        validateCodexCommandApprovalDecision('command', 'accept', capable, {
+          kind: invalidRequestKind,
+        }).ok,
+        false,
+        `invalid request kind fails closed: ${JSON.stringify(invalidRequestKind)}`
+      );
+    }
     assert.equal(validateCodexCommandApprovalDecision('unknown' as 'command', 'accept', capable).ok, false);
   });
 

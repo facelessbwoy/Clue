@@ -677,12 +677,12 @@ describe('Backend Codex Protocol Verification & Compatibility Contracts', () => 
     }, capable, params).ok, true);
     for (const kind of ['command', 'writeStdin', 'humanCommand'] as const) {
       for (const availableDecisions of [[], 'accept', {}, [null], ['accept', 'unknown'], [exec, { unknown: true }]]) {
-        assert.equal(validateCodexCommandApprovalDecision(kind, 'accept', capable, { availableDecisions }).ok, false);
+        assert.equal(validateCodexCommandApprovalDecision(kind, 'accept', capable, { kind, availableDecisions }).ok, false);
       }
       for (const availableDecisions of [undefined, null]) {
-        assert.equal(validateCodexCommandApprovalDecision(kind, 'accept', capable, { availableDecisions }).ok, true);
+        assert.equal(validateCodexCommandApprovalDecision(kind, 'accept', capable, { kind, availableDecisions }).ok, true);
       }
-      assert.equal(validateCodexCommandApprovalDecision(kind, 'accept', capable, { availableDecisions: ['cancel'] }).ok, false);
+      assert.equal(validateCodexCommandApprovalDecision(kind, 'accept', capable, { kind, availableDecisions: ['cancel'] }).ok, false);
     }
     // An offered value cannot expand the kind's own allowed set.
     assert.equal(validateCodexCommandApprovalDecision('writeStdin', 'decline', capable, { availableDecisions: ['decline'] }).ok, false);

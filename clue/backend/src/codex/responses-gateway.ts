@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { ProviderRuntime } from '../providers/runtime.js';
 import type { IProvider } from '../providers/provider.js';
 
@@ -158,6 +158,11 @@ export class CodexResponsesGateway {
     await this.started;
     await new Promise<void>((resolve, reject) => this.server.close((error) => error ? reject(error) : resolve()));
   }
+}
+
+/** The only credential passed to Codex is this short-lived local-gateway token. */
+export function codexResponsesGatewayEnvironment(lease: CodexGatewayLease): NodeJS.ProcessEnv {
+  return { CLUE_CODEX_GATEWAY_AUTH: lease.token };
 }
 
 /** Codex config overrides for the local gateway. The NIM credential is never passed to Codex. */

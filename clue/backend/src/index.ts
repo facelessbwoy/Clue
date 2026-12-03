@@ -99,3 +99,6 @@ export * from './app/lifecycle/index.js';
 export * from './app/shutdown/index.js';
 export * from './app/bootstrap/index.js';
 export * from './api/index.js';
+
+// Provider contract (not provider implementations or Codex wire contracts).
+export * from './providers/index.js';

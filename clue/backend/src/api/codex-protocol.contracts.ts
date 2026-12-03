@@ -89,34 +89,44 @@ export const codexInitializeResultMetaSchema = z
 export const jsonRpcRequestIdSchema = z.union([z.string().min(1), z.number().int()]);
 
 export const codexJsonRpcEnvelopeSchema = z.union([
-  z.object({
-    id: jsonRpcRequestIdSchema,
-    method: z.string().min(1),
-    params: z.unknown().optional(),
-    trace: z
-      .object({
-        traceparent: z.string().nullable().optional(),
-        tracestate: z.string().nullable().optional(),
-      })
-      .nullable()
-      .optional(),
-  }),
-  z.object({
-    method: z.string().min(1),
-    params: z.unknown().optional(),
-  }),
-  z.object({
-    id: jsonRpcRequestIdSchema,
-    result: z.unknown(),
-  }),
-  z.object({
-    id: jsonRpcRequestIdSchema,
-    error: z.object({
-      code: z.number().int(),
-      message: z.string(),
-      data: z.unknown().optional(),
-    }),
-  }),
+  z
+    .object({
+      id: jsonRpcRequestIdSchema,
+      method: z.string().min(1),
+      params: z.unknown().optional(),
+      trace: z
+        .object({
+          traceparent: z.string().nullable().optional(),
+          tracestate: z.string().nullable().optional(),
+        })
+        .nullable()
+        .optional(),
+    })
+    .strict(),
+  z
+    .object({
+      method: z.string().min(1),
+      params: z.unknown().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      id: jsonRpcRequestIdSchema,
+      result: z.unknown(),
+    })
+    .strict(),
+  z
+    .object({
+      id: jsonRpcRequestIdSchema,
+      error: z
+        .object({
+          code: z.number().int(),
+          message: z.string(),
+          data: z.unknown().optional(),
+        })
+        .strict(),
+    })
+    .strict(),
 ]);
 
 export type CodexJsonRpcEnvelope = z.infer<typeof codexJsonRpcEnvelopeSchema>;
@@ -171,7 +181,7 @@ export type CodexFileChangeApprovalDecisionWire = z.infer<typeof codexFileChange
 
 /** Verified item/commandExecution/requestApproval params in Codex 0.173.0 */
 export const codexCommandApprovalParamsWireSchema = z.object({
-  kind: z.enum(['command', 'mcpElicitation', 'humanCommand', 'stdin']).catch('command'),
+  kind: z.enum(['command', 'mcpElicitation', 'humanCommand', 'stdin']),
   threadId: z.string().min(1),
   turnId: z.string().min(1),
   itemId: z.string().min(1),

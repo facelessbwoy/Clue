@@ -8,7 +8,7 @@
 
 import { z } from 'zod';
 
-export const RESTRICTED_PUBLIC_CONTRACT_KEYS = new Set<string>([
+const restrictedPublicContractKeyValues = [
   'codexThreadId',
   'codexSessionId',
   'codexTurnId',
@@ -27,7 +27,16 @@ export const RESTRICTED_PUBLIC_CONTRACT_KEYS = new Set<string>([
   'processId',
   'credentialFile',
   'authJson',
+] as const;
+
+// Expose a frozen read-only list. Runtime validation uses a private Set so
+// consumers cannot weaken the public boundary through Set.clear() or delete().
+export const RESTRICTED_PUBLIC_CONTRACT_KEYS: readonly string[] = Object.freeze([
+  ...restrictedPublicContractKeyValues,
 ]);
+const restrictedPublicContractKeySet: ReadonlySet<string> = new Set(
+  restrictedPublicContractKeyValues
+);
 
 function findRestrictedKeys(value: unknown, prefix = ''): string[] {
   if (value === null || typeof value !== 'object') {
@@ -41,7 +50,7 @@ function findRestrictedKeys(value: unknown, prefix = ''): string[] {
   const hits: string[] = [];
   for (const [key, nested] of Object.entries(value)) {
     const path = prefix ? `${prefix}.${key}` : key;
-    if (RESTRICTED_PUBLIC_CONTRACT_KEYS.has(key)) {
+    if (restrictedPublicContractKeySet.has(key)) {
       hits.push(path);
     }
     hits.push(...findRestrictedKeys(nested, path));

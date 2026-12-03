@@ -2,7 +2,7 @@
  * @clue/backend
  *
  * Backend application host, DI container, module manager, event infrastructure,
- * configuration, logging, and lifecycle foundation for CLUE.
+ * configuration, logging, and lifecycle foundation for the CLUE platform.
  */
 
 import {
@@ -70,8 +70,6 @@ export class BackendRuntime implements LifecycleContract, HealthReporterContract
   getState(): LifecycleState {
     const hostState = this.host.lifecycle.getState();
 
-    // The host is the authority for every state it has entered. Before it has
-    // been started, the runtime only distinguishes "init() requested" from "fresh".
     if (hostState === 'uninitialized') {
       return this.isInitialized ? 'initialized' : 'uninitialized';
     }
@@ -102,3 +100,6 @@ export * from './api/index.js';
 
 // Provider contract (not provider implementations or Codex wire contracts).
 export * from './providers/index.js';
+
+// Codex app-server transport remains backend-internal to @clue/shared and the frontend.
+export * from './codex/index.js';

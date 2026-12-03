@@ -3,6 +3,7 @@ import type { ProviderChatRequest, ProviderMetadata } from '../../providers/type
 import { nimConfigSchema, type NimConfig } from './config.js';
 import { NimModels } from './models.js';
 import { completeChat, streamChat } from './chat.js';
+import { createNimCodexResponse } from './codex.js';
 export { resolveConfig } from './config.js';
 
 export function createProvider(metadata: ProviderMetadata): IProvider {
@@ -20,5 +21,6 @@ export function createProvider(metadata: ProviderMetadata): IProvider {
     async getModel(id, context) { requireConfig(); return (await models!.list(context?.refresh)).find((model) => model.id === id); },
     completeChat(request: ProviderChatRequest) { return completeChat(requireConfig(), request); },
     streamChat(request: ProviderChatRequest) { return streamChat(requireConfig(), request); },
+    codexResponses(request: unknown, signal?: AbortSignal) { return createNimCodexResponse(requireConfig(), request, signal); },
   };
 }

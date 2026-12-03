@@ -85,10 +85,13 @@ All dependencies strictly point downward towards `@clue/shared`. Cross-subsystem
 
 ## 4. Phase 4 Codex Orchestration Invariant
 
-CLUE establishes OpenAI Codex as its **exclusive AI agent orchestration engine**:
+CLUE establishes OpenAI Codex (`codex app-server`) as its **exclusive AI agent orchestration engine**:
 - **Codex Role**: Owns the agent reasoning loop, planning, tool selection, execution coordination, and task synthesis.
-- **CLUE Core Role**: Owns hosting, module registry, dependency injection, event distribution, security sandboxing, configuration, and state persistence.
+- **CLUE Core Role**: Owns hosting, module registry, dependency injection, event distribution, security sandboxing, multi-user isolation, and state persistence.
 - **Strict Prohibition**: Alternative reasoning engines, provider fallbacks, homemade prompt loops, or secondary planners are prohibited.
+- **Design Specifications**:
+  - [ADR-001: Codex App Server Selection](./ADR_001_CODEX_APP_SERVER.md)
+  - [Codex Integration Architecture](./CODEX_INTEGRATION_ARCHITECTURE.md)
 
 ---
 

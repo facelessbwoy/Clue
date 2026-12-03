@@ -100,7 +100,7 @@ The generated v1 bundle references v2 definitions as `#/definitions/v2/X`, while
 ## 7. Limits
 
 - The check proves **structural** conformance of the mapped definitions only. It does not prove runtime behaviour, and it does not cover definitions that are not mapped (method lists, item payloads, config schemas).
-- A member's absence from the generated schema is not proof that the server never sends it: source-marked experimental members such as `additionalPermissions` and `availableDecisions` on `CommandExecutionRequestApprovalParams` are omitted by the generator.
+- A member's absence from the generated schema is not proof that the server never sends it: source-marked experimental members such as `additionalPermissions` and `availableDecisions` on `CommandExecutionRequestApprovalParams` are omitted by the generator. In 0.173.0, `availableDecisions` is sent even to non-experimental connections; it is preserved in passthrough params and the decision guard checks it when the caller passes the request. This runtime restriction is outside the generated structural conformance check.
 - Zod strip and passthrough are both modelled as *allowed*; the difference between dropping and preserving an unknown member is a CLUE behaviour, asserted in `codex-contracts.test.ts`.
 
 ## 8. Files

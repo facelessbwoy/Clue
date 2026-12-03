@@ -7,6 +7,7 @@
  * from @clue/shared or exposed to @clue/frontend.
  */
 
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type {
   AgentApprovalKind,
@@ -246,17 +247,21 @@ export const codexThreadIdentityWireSchema = z
   })
   .passthrough();
 
+const acceptDecision = z.literal('accept');
+const acceptForSessionDecision = z.literal('acceptForSession');
+const declineDecision = z.literal('decline');
+const cancelDecision = z.literal('cancel');
+
 /**
  * Verified CommandExecutionApprovalDecision in Codex 0.173.0.
- *
  * The two object variants are closed by the pinned schema (`additionalProperties: false`);
  * their nested payload objects are open.
  */
 export const codexCommandApprovalDecisionWireSchema = z.union([
-  z.literal('accept'),
-  z.literal('acceptForSession'),
-  z.literal('decline'),
-  z.literal('cancel'),
+  acceptDecision,
+  acceptForSessionDecision,
+  declineDecision,
+  cancelDecision,
   z
     .object({
       acceptWithExecpolicyAmendment: z.object({
@@ -288,10 +293,18 @@ export type CodexCommandApprovalDecisionWire = z.infer<typeof codexCommandApprov
  *   Abort) and `codex-rs/core/src/state/turn.rs` (`PendingApproval::validate` replaces any
  *   other decision with a denial).
  */
-export const codexHumanCommandApprovalDecisionWireSchema = z.enum(['accept', 'decline', 'cancel']);
+export const codexHumanCommandApprovalDecisionWireSchema = z.enum([
+  acceptDecision.value,
+  declineDecision.value,
+  cancelDecision.value,
+]);
+
 export type CodexHumanCommandApprovalDecisionWire = z.infer<
   typeof codexHumanCommandApprovalDecisionWireSchema
 >;
+
+/** The decisions offered by the pinned core for writeStdin prompts. */
+const codexWriteStdinApprovalDecisionWireSchema = z.enum([acceptDecision.value, cancelDecision.value]);
 
 /**
  * Verified FileChangeApprovalDecision in Codex 0.173.0.
@@ -349,19 +362,25 @@ export function isCodexCommandApprovalKindSupported(
   kind: CodexCommandApprovalKindWire,
   capabilities: CodexAdvertisedCapabilities
 ): boolean {
-  if (kind !== 'humanCommand') {
+  if (kind === 'command' || kind === 'writeStdin') {
     return true;
   }
-  return capabilities.experimentalApi === true && capabilities.requiredHumanApproval === true;
+  return (
+    kind === 'humanCommand' &&
+    capabilities.experimentalApi === true &&
+    capabilities.requiredHumanApproval === true
+  );
 }
 
 /** The decision schema that is valid for a given approval kind. */
 export function codexCommandApprovalDecisionSchemaForKind(
   kind: CodexCommandApprovalKindWire
 ): z.ZodType<CodexCommandApprovalDecisionWire> {
-  return kind === 'humanCommand'
-    ? codexHumanCommandApprovalDecisionWireSchema
-    : codexCommandApprovalDecisionWireSchema;
+  switch (kind) {
+    case 'humanCommand': return codexHumanCommandApprovalDecisionWireSchema;
+    case 'writeStdin': return codexWriteStdinApprovalDecisionWireSchema;
+    case 'command': return codexCommandApprovalDecisionWireSchema;
+  }
 }
 
 /** Verified CommandExecutionRequestApprovalResponse in Codex 0.173.0 (`{ decision }`). */
@@ -392,21 +411,29 @@ export type CodexCommandApprovalDecisionValidation =
  * - `unsupported_approval_kind`: the pinned server must not route this kind to CLUE
  *   (CLUE advertises neither `experimentalApi` nor `requiredHumanApproval`). No decision
  *   is produced; the caller must not answer with a decision.
- * - `invalid_decision_for_kind`: the decision is not in the valid set for the kind
- *   (`humanCommand`: accept | decline | cancel; `command` and `writeStdin`: all six
- *   pinned decisions).
+ * - `invalid_decision_for_kind`: the decision is malformed, outside the kind's set,
+ *   or absent from a supplied request's `availableDecisions`. The latter is an
+ *   experimental list of complete decisions (including amendment payloads), so matching
+ *   compares their validated values, not just their variant names. A malformed list fails
+ *   closed; an absent or null list falls back to kind validation. The fourth argument
+ *   should be the original parsed request params when available.
+ *
+ * The general wire enum permits all six variants for command. Pinned core explicitly
+ * restricts humanCommand and offers only accept/cancel for writeStdin; app-server does
+ * not itself enforce membership in availableDecisions.
  */
 export function validateCodexCommandApprovalDecision(
   kind: CodexCommandApprovalKindWire,
   decision: unknown,
-  capabilities: CodexAdvertisedCapabilities = CLUE_CODEX_HANDSHAKE_CAPABILITIES
+  capabilities: CodexAdvertisedCapabilities = CLUE_CODEX_HANDSHAKE_CAPABILITIES,
+  request?: Readonly<Record<string, unknown>>
 ): CodexCommandApprovalDecisionValidation {
   if (!isCodexCommandApprovalKindSupported(kind, capabilities)) {
     return {
       ok: false,
       reason: 'unsupported_approval_kind',
       issues: [
-        `Approval kind "${kind}" requires the ${CODEX_HUMAN_COMMAND_REQUIRED_CAPABILITIES.join(' and ')} initialize capabilities, which CLUE does not advertise.`,
+        `Approval kind "${kind}" is unknown or requires the ${CODEX_HUMAN_COMMAND_REQUIRED_CAPABILITIES.join(' and ')} initialize capabilities.`,
       ],
     };
   }
@@ -422,6 +449,26 @@ export function validateCodexCommandApprovalDecision(
     };
   }
 
+  if (request?.availableDecisions != null) {
+    const available = z.array(codexCommandApprovalDecisionWireSchema).safeParse(request.availableDecisions);
+    if (!available.success) {
+      return {
+        ok: false,
+        reason: 'invalid_decision_for_kind',
+        issues: available.error.issues.map(
+          (issue) => `availableDecisions${issue.path.length > 0 ? `.${issue.path.join('.')}` : ''}: ${issue.message}`
+        ),
+      };
+    }
+    if (!available.data.some((offered) => isDeepStrictEqual(offered, parsed.data))) {
+      return {
+        ok: false,
+        reason: 'invalid_decision_for_kind',
+        issues: ['Decision is not among the request’s availableDecisions.'],
+      };
+    }
+  }
+
   return { ok: true, response: { decision: parsed.data } };
 }
 
@@ -433,7 +480,9 @@ export function validateCodexCommandApprovalDecision(
  * The generated schema also defines the optional members `commandActions`,
  * `networkApprovalContext`, `proposedExecpolicyAmendment`, and
  * `proposedNetworkPolicyAmendments`; CLUE does not model them and preserves them as
- * unknown members (see `docs/CODEX_PROTOCOL_CONFORMANCE.md`).
+ * unknown members (see `docs/CODEX_PROTOCOL_CONFORMANCE.md`). The experimental
+ * `availableDecisions` is also preserved here and validated by the decision guard when
+ * the request params are passed to it.
  */
 export const codexCommandApprovalParamsWireSchema = z
   .object({

@@ -584,16 +584,8 @@ describe('Backend Codex Protocol Verification & Compatibility Contracts', () => 
       'decline',
       'cancel',
     ]);
-    for (const kind of ['command', 'writeStdin'] as const) {
-      const decision = codexCommandApprovalDecisionSchemaForKind(kind);
-      assert.equal(decision.safeParse('acceptForSession').success, true);
-      assert.equal(
-        decision.safeParse({
-          acceptWithExecpolicyAmendment: { execpolicy_amendment: ['npm', 'test'] },
-        }).success,
-        true
-      );
-    }
+    assert.equal(codexCommandApprovalDecisionSchemaForKind('command').safeParse('acceptForSession').success, true);
+    assert.equal(codexCommandApprovalDecisionSchemaForKind('writeStdin').safeParse('acceptForSession').success, false);
 
     const unsupported = validateCodexCommandApprovalDecision('humanCommand', 'accept');
     assert.equal(unsupported.ok, false);
@@ -631,6 +623,71 @@ describe('Backend Codex Protocol Verification & Compatibility Contracts', () => 
       invalidForHuman.ok === false && invalidForHuman.reason,
       'invalid_decision_for_kind'
     );
+  });
+
+  it('validates complete decisions by kind and against the request through the public guard', () => {
+    const capable = { experimentalApi: true, requiredHumanApproval: true };
+    const exec = { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['npm', 'test'] } };
+    const network = { applyNetworkPolicyAmendment: { network_policy_amendment: { host: 'example.com', action: 'allow' } } };
+    const networkDeny = { applyNetworkPolicyAmendment: { network_policy_amendment: { host: 'example.com', action: 'deny' } } };
+    const decisions = ['accept', 'acceptForSession', exec, network, networkDeny, 'decline', 'cancel'];
+    for (const decision of decisions) {
+      assert.deepEqual(validateCodexCommandApprovalDecision('command', decision), {
+        ok: true, response: { decision },
+      });
+    }
+    for (const kind of ['writeStdin', 'humanCommand'] as const) {
+      const valid = kind === 'writeStdin' ? ['accept', 'cancel'] : ['accept', 'decline', 'cancel'];
+      for (const decision of decisions) {
+        const result = validateCodexCommandApprovalDecision(kind, decision, capable);
+        assert.equal(result.ok, valid.includes(decision as string), `${kind}: ${JSON.stringify(decision)}`);
+        if (!result.ok) assert.equal(result.reason, 'invalid_decision_for_kind');
+      }
+    }
+    for (const kind of ['command', 'writeStdin', 'humanCommand'] as const) {
+      for (const invalid of [undefined, null, '', 'approve', 1, {}, { decision: 'accept' },
+        { acceptWithExecpolicyAmendment: { execpolicy_amendment: 'npm' } },
+        { applyNetworkPolicyAmendment: { network_policy_amendment: { host: 'h', action: 'invalid' } } }]) {
+        const result = validateCodexCommandApprovalDecision(kind, invalid, capable);
+        assert.equal(result.ok, false, `${kind}: ${JSON.stringify(invalid)}`);
+        if (!result.ok) assert.equal(result.reason, 'invalid_decision_for_kind');
+      }
+    }
+
+    for (const decision of decisions) {
+      assert.equal(validateCodexCommandApprovalDecision('command', decision, capable, { availableDecisions: [decision] }).ok, true);
+    }
+    const params = codexCommandApprovalParamsWireSchema.parse({
+      threadId: 'thread', turnId: 'turn', itemId: 'item', startedAtMs: 1,
+      availableDecisions: ['accept', exec, network, 'cancel'],
+    });
+    for (const decision of ['accept', exec, network, 'cancel']) {
+      assert.equal(validateCodexCommandApprovalDecision(params.kind, decision, capable, params).ok, true);
+    }
+    for (const decision of ['acceptForSession', 'decline',
+      { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['npm', 'install'] } },
+      { applyNetworkPolicyAmendment: { network_policy_amendment: { host: 'example.com', action: 'deny' } } }]) {
+      const result = validateCodexCommandApprovalDecision(params.kind, decision, capable, params);
+      assert.equal(result.ok, false, `not offered: ${JSON.stringify(decision)}`);
+      if (!result.ok) assert.equal(result.reason, 'invalid_decision_for_kind');
+    }
+    // Object keys are unordered and open nested payloads are normalized before comparison.
+    assert.equal(validateCodexCommandApprovalDecision('command', {
+      applyNetworkPolicyAmendment: { network_policy_amendment: { action: 'allow', host: 'example.com', extra: true } },
+    }, capable, params).ok, true);
+    for (const kind of ['command', 'writeStdin', 'humanCommand'] as const) {
+      for (const availableDecisions of [[], 'accept', {}, [null], ['accept', 'unknown'], [exec, { unknown: true }]]) {
+        assert.equal(validateCodexCommandApprovalDecision(kind, 'accept', capable, { availableDecisions }).ok, false);
+      }
+      for (const availableDecisions of [undefined, null]) {
+        assert.equal(validateCodexCommandApprovalDecision(kind, 'accept', capable, { availableDecisions }).ok, true);
+      }
+      assert.equal(validateCodexCommandApprovalDecision(kind, 'accept', capable, { availableDecisions: ['cancel'] }).ok, false);
+    }
+    // An offered value cannot expand the kind's own allowed set.
+    assert.equal(validateCodexCommandApprovalDecision('writeStdin', 'decline', capable, { availableDecisions: ['decline'] }).ok, false);
+    assert.equal(validateCodexCommandApprovalDecision('humanCommand', exec, capable, { availableDecisions: [exec] }).ok, false);
+    assert.equal(validateCodexCommandApprovalDecision('unknown' as 'command', 'accept', capable).ok, false);
   });
 
   it('accepts exactly the pinned v0.173.0 command-approval kinds', () => {

@@ -77,6 +77,8 @@ Verified against `ServerRequest.ts`, `v2/CommandExecutionRequestApprovalParams.t
 
 - **`item/commandExecution/requestApproval`:**
   - Params: `{ kind: CommandExecutionApprovalKind, threadId, turnId, itemId, startedAtMs, approvalId?: string | null, environmentId: string | null, reason?, networkApprovalContext?, command?, cwd?, commandActions?, proposedExecpolicyAmendment?, proposedNetworkPolicyAmendments? }`.
+  - `CommandExecutionApprovalKind` is exactly `"command" | "humanCommand" | "writeStdin"`. Verified against three artifacts of the pinned version: generated `v2/CommandExecutionApprovalKind.ts` (`codex app-server generate-ts`), generated `codex_app_server_protocol.schemas.json` -> `definitions.CommandExecutionApprovalKind` (`["command","writeStdin"]` | `["humanCommand"]`), and upstream `rust-v0.173.0` `codex-rs/app-server-protocol/schema/typescript/v2/CommandExecutionApprovalKind.ts` (byte-identical to the generated file) together with its Rust definition in `codex-rs/app-server-protocol/src/protocol/v2/item.rs` (`Command`, `HumanCommand`, `WriteStdin`). `"mcpElicitation"` and `"stdin"` are **not** command-approval kinds: MCP elicitations are the separate `mcpServer/elicitation/request` method, and stdin approvals use `"writeStdin"`.
+  - `kind` is `#[serde(default)]` and defaults to `"command"` for older servers. `humanCommand` requires the `requiredHumanApproval` initialize capability (which itself requires `experimentalApi`) and allows only `accept`, `decline`, `cancel`.
   - Note: `params.approvalId` is a Codex callback UUID used when multiple zsh-exec-bridge subcommand or stdin approvals share one `itemId`; CLUE keeps its own `clueApprovalId` mapped to the JSON-RPC `id` and tracks `codexApprovalCallbackId` separately.
   - Decision (`CommandExecutionApprovalDecision`): `"accept"` | `"acceptForSession"` | `{ acceptWithExecpolicyAmendment }` | `{ applyNetworkPolicyAmendment }` | `"decline"` | `"cancel"`.
 - **`item/fileChange/requestApproval`:**
@@ -84,6 +86,7 @@ Verified against `ServerRequest.ts`, `v2/CommandExecutionRequestApprovalParams.t
   - Decision (`FileChangeApprovalDecision`): `"accept"` | `"acceptForSession"` | `"decline"` | `"cancel"`.
 - **Additional Server Approval / Input Requests:**
   - `item/permissions/requestApproval` (granular permission requests).
+  - `mcpServer/elicitation/request` (`McpServerElicitationRequestParams`) is a separate server-originated request for MCP server elicitations. It is not a command-approval kind.
   - `item/tool/requestUserInput` is explicitly marked **EXPERIMENTAL** (`{ threadId, turnId, itemId, questions, isBlocking, autoResolutionMs /* deprecated */ }`). Kept disabled when `experimentalApi: false`.
   - Legacy v1 requests (`applyPatchApproval`, `execCommandApproval`) still exist in `ServerRequest` union for backwards compatibility.
 
@@ -146,6 +149,7 @@ codex app-server generate-json-schema --out protocol/codex/json-schema
 | **File Change Streaming** | Referenced `item/fileChange/outputDelta` | `item/fileChange/outputDelta` is **deprecated & no longer emitted**; replaced by `item/fileChange/patchUpdated` | Documented replacement; Phase 7 `EventMapper` will consume `item/fileChange/patchUpdated`. |
 | **Turn Status Enum** | Used mixed conceptual statuses | Wire `TurnStatus` is `"completed" | "interrupted" | "failed" | "inProgress"` | Added `codexTurnStatusWireSchema` matching exact camelCase `"inProgress"`. |
 | **Command Approvals** | Assumed 4 decisions and single `itemId` mapping | 6 decision variants (includes `acceptWithExecpolicyAmendment` & `applyNetworkPolicyAmendment`) plus optional callback `approvalId` | Public `@clue/shared` keeps 4 CLUE `ApprovalDecision` values; backend tracks `codexApprovalCallbackId` & amendment ceiling. |
+| **Command Approval `kind`** | Wire enum contained `"mcpElicitation"` and `"stdin"` | `CommandExecutionApprovalKind` is exactly `"command"` \| `"humanCommand"` \| `"writeStdin"`; MCP elicitations are the separate `mcpServer/elicitation/request` method | Corrected `codexCommandApprovalParamsWireSchema.kind` to the pinned enum and added `codexCommandApprovalKindWireSchema` in `codex-protocol.contracts.ts` (Phase 5.3). |
 | **User Input Elicitation** | Treated `item/tool/requestUserInput` as possibly stable | Tagged **`EXPERIMENTAL`** in `0.173.0` (`isBlocking`, deprecated `autoResolutionMs`) | Kept gated behind `experimentalApi: false` initially. |
 | **Thread Hydration** | Emphasized `thread/read` full turn hydration | Full-history hydration deprecated in favor of `excludeTurns: true` + `thread/turns/list` + `thread/items/list` | Documented pagination path for Phase 7 `ThreadCoordinator`. |
 | **Provider `wire_api`** | Mentioned checking whether `"chat"` vs `"responses"` existed | `WireApi` enum in `0.173.0` is strictly `["responses"]`; built-in `gcp` uses Vertex ADC (`credentialFile`), not Gemini API key | Locked `CodexWireApi = 'responses'` in `provider-compatibility.contracts.ts`. |

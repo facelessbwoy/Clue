@@ -179,9 +179,27 @@ export const codexFileChangeApprovalDecisionWireSchema = z.enum([
 ]);
 export type CodexFileChangeApprovalDecisionWire = z.infer<typeof codexFileChangeApprovalDecisionWireSchema>;
 
+/**
+ * Verified CommandExecutionApprovalKind in Codex 0.173.0: "command" | "humanCommand" | "writeStdin".
+ *
+ * Protocol source (pinned @openai/codex@0.173.0, tag rust-v0.173.0):
+ * - Generated `protocol/codex/ts/v2/CommandExecutionApprovalKind.ts` (`codex app-server generate-ts`),
+ *   byte-identical to upstream `codex-rs/app-server-protocol/schema/typescript/v2/CommandExecutionApprovalKind.ts`.
+ * - Generated `protocol/codex/json-schema/codex_app_server_protocol.schemas.json`
+ *   -> `definitions.CommandExecutionApprovalKind` (`["command","writeStdin"]` | `["humanCommand"]`).
+ * - Upstream Rust `codex-rs/app-server-protocol/src/protocol/v2/item.rs`:
+ *   `pub enum CommandExecutionApprovalKind { Command, HumanCommand, WriteStdin }`.
+ *
+ * "mcpElicitation" is NOT a command-approval kind: MCP elicitations are the separate
+ * server-originated method `mcpServer/elicitation/request` (`McpServerElicitationRequestParams`).
+ * "stdin" is NOT a command-approval kind: stdin approvals use "writeStdin".
+ */
+export const codexCommandApprovalKindWireSchema = z.enum(['command', 'humanCommand', 'writeStdin']);
+export type CodexCommandApprovalKindWire = z.infer<typeof codexCommandApprovalKindWireSchema>;
+
 /** Verified item/commandExecution/requestApproval params in Codex 0.173.0 */
 export const codexCommandApprovalParamsWireSchema = z.object({
-  kind: z.enum(['command', 'mcpElicitation', 'humanCommand', 'stdin']),
+  kind: codexCommandApprovalKindWireSchema,
   threadId: z.string().min(1),
   turnId: z.string().min(1),
   itemId: z.string().min(1),

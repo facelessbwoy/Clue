@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { asEntityId, asUUID } from '@clue/shared';
+import { agentApprovalKindSchema, asEntityId, asUUID } from '@clue/shared';
 import * as backendPublicApi from '../index.js';
 import {
   asCodexThreadId,
@@ -23,6 +23,7 @@ import {
   codexThreadIdentityWireSchema,
   codexCommandApprovalDecisionWireSchema,
   codexFileChangeApprovalDecisionWireSchema,
+  codexCommandApprovalKindWireSchema,
   codexCommandApprovalParamsWireSchema,
   codexFileChangeApprovalParamsWireSchema,
   codexInitializeResultMetaSchema,
@@ -42,6 +43,7 @@ describe('Backend Codex Protocol Verification & Compatibility Contracts', () => 
     for (const restrictedExport of [
       'PINNED_CODEX_CLI_VERSION',
       'codexJsonRpcEnvelopeSchema',
+      'codexCommandApprovalKindWireSchema',
       'providerCodexCompatibilitySchema',
       'asCodexThreadId',
     ]) {
@@ -247,6 +249,119 @@ describe('Backend Codex Protocol Verification & Compatibility Contracts', () => 
       true
     );
     assert.equal(codexFileChangeApprovalDecisionWireSchema.safeParse('decline').success, true);
+  });
+
+  it('accepts exactly the pinned v0.173.0 command-approval kinds', () => {
+    // CommandExecutionApprovalKind in Codex 0.173.0 is a closed three-value enum.
+    assert.deepEqual(codexCommandApprovalKindWireSchema.options, [
+      'command',
+      'humanCommand',
+      'writeStdin',
+    ]);
+
+    const baseParams = {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      itemId: 'item-1',
+      startedAtMs: 1733196000123,
+      environmentId: null,
+    };
+
+    // All three protocol-defined kinds are valid command-approval requests.
+    assert.equal(
+      codexCommandApprovalParamsWireSchema.safeParse({
+        ...baseParams,
+        kind: 'command',
+        command: 'npm test',
+        cwd: '/workspace',
+      }).success,
+      true
+    );
+    assert.equal(
+      codexCommandApprovalParamsWireSchema.safeParse({
+        ...baseParams,
+        kind: 'humanCommand',
+        reason: 'Managed checkpoint requiring a fresh human decision',
+      }).success,
+      true
+    );
+    // Stdin approvals carry their own callback approvalId and no new command.
+    assert.equal(
+      codexCommandApprovalParamsWireSchema.safeParse({
+        ...baseParams,
+        kind: 'writeStdin',
+        approvalId: 'cb-uuid-1',
+      }).success,
+      true
+    );
+
+    // "mcpElicitation" is not a command-approval kind: MCP elicitations are the
+    // separate server-originated method `mcpServer/elicitation/request`.
+    assert.equal(
+      codexCommandApprovalParamsWireSchema.safeParse({ ...baseParams, kind: 'mcpElicitation' })
+        .success,
+      false,
+      'mcpElicitation must not be accepted as a command-approval kind'
+    );
+    // Stdin approvals use "writeStdin"; the bare "stdin" token is not a kind.
+    assert.equal(
+      codexCommandApprovalParamsWireSchema.safeParse({ ...baseParams, kind: 'stdin' }).success,
+      false,
+      'stdin must not be accepted as a command-approval kind'
+    );
+
+    // Unknown, mis-cased, and non-string kinds are rejected, never coerced.
+    for (const invalidKind of [
+      'unrecognized-kind',
+      'Command',
+      'HumanCommand',
+      'write_stdin',
+      'writestdin',
+      'write-stdin',
+      '',
+      1,
+      null,
+      undefined,
+    ]) {
+      assert.equal(
+        codexCommandApprovalParamsWireSchema.safeParse({ ...baseParams, kind: invalidKind }).success,
+        false,
+        `kind ${String(invalidKind)} must be rejected`
+      );
+    }
+
+    // The rest of the params contract is unchanged: invalid payloads stay invalid.
+    for (const invalidParams of [
+      { ...baseParams, kind: 'command', threadId: '' },
+      { ...baseParams, kind: 'command', turnId: '' },
+      { ...baseParams, kind: 'command', itemId: '' },
+      { ...baseParams, kind: 'command', startedAtMs: 1733196000123.5 },
+      { ...baseParams, kind: 'command', environmentId: undefined },
+      { ...baseParams, kind: 'command', approvalId: 7 },
+    ]) {
+      assert.equal(
+        codexCommandApprovalParamsWireSchema.safeParse(invalidParams).success,
+        false
+      );
+    }
+  });
+
+  it('keeps CLUE approval categories distinct from Codex command-approval wire kinds', () => {
+    // @clue/shared categories identify which server-originated request is pending; the
+    // Codex command-approval `kind` is a backend-internal wire detail and must not leak
+    // into, or be derivable from, the shared contract.
+    assert.deepEqual(agentApprovalKindSchema.options, [
+      'command_execution',
+      'file_change',
+      'permissions',
+      'user_input',
+    ]);
+    for (const wireKind of codexCommandApprovalKindWireSchema.options) {
+      assert.equal(agentApprovalKindSchema.safeParse(wireKind).success, false);
+    }
+    for (const category of agentApprovalKindSchema.options) {
+      assert.equal(codexCommandApprovalKindWireSchema.safeParse(category).success, false);
+    }
   });
 
   it('validates all four provider-to-Codex compatibility classifications and enforces responses wireApi', () => {

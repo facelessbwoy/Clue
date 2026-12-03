@@ -39,6 +39,7 @@ const legacy: Record<ProviderErrorKind, { code: string; category: ErrorCategory;
 /** Only core-owned messages and metadata are public. Arbitrary legacy message/details are ignored. */
 export class ProviderError extends ClueError {
   readonly kind: ProviderErrorKind;
+  readonly field?: 'logo' | 'credentials' | undefined;
   readonly providerId?: string | undefined;
   readonly retryable: boolean;
   readonly recovery?: string | undefined;
@@ -46,7 +47,7 @@ export class ProviderError extends ClueError {
   constructor(options: {
     kind: ProviderErrorKind; message?: string | undefined; providerId?: string | undefined;
     details?: Record<string, unknown> | undefined; cause?: unknown; correlationId?: string | undefined;
-    normalizedCode?: ProviderErrorCode | undefined; field?: 'logo' | undefined;
+    normalizedCode?: ProviderErrorCode | undefined; field?: 'logo' | 'credentials' | undefined;
   }) {
     const normalized = options.normalizedCode && Object.hasOwn(publicErrors, options.normalizedCode)
       ? publicErrors[options.normalizedCode] : undefined;
@@ -56,7 +57,8 @@ export class ProviderError extends ClueError {
     const correlationId = options.correlationId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(options.correlationId) ? options.correlationId : undefined;
     const message = normalized?.message ?? (options.kind === 'invalid_manifest' && options.field === 'logo'
       ? 'Invalid provider logo. Use HTTPS or an existing image inside the provider assets directory.'
-      : fallback.message);
+      : options.kind === 'invalid_configuration' && options.field === 'credentials'
+        ? 'Provider credentials are missing or invalid. Check the required API key.' : fallback.message);
     const retryable = normalized?.retryable ?? false;
     const recovery = normalized?.recovery ?? (options.kind === 'invalid_configuration' ? 'Check provider configuration.' : undefined);
     super({ code: normalized ? options.normalizedCode! : fallback.code, category: normalized?.category ?? fallback.category,
@@ -64,6 +66,7 @@ export class ProviderError extends ClueError {
       details: { ...(providerId ? { providerId } : {}), retryable, ...(recovery ? { recovery } : {}) } });
     this.name = 'ProviderError';
     this.kind = options.kind;
+    this.field = options.field;
     this.providerId = providerId;
     this.retryable = retryable;
     this.recovery = recovery;

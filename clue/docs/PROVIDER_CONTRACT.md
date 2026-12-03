@@ -132,13 +132,13 @@ races; manifest validation alone does not authorize later serving. Provider code
 runs with the backend's process privileges and can access the environment and
 filesystem; this is **not a sandbox**. Install only trusted provider packages.
 The error/logging guarantees apply at CLUE's runtime boundaries, not to a plugin
-that deliberately bypasses them. No hot reload or live provider API is included.
+that deliberately bypasses them. No hot reload is included. The NVIDIA provider supports live API calls; see [NVIDIA NIM](NVIDIA_NIM.md).
 
 ## Deferred boundaries
 
-Real Google and NVIDIA integrations, live model discovery, provider switching,
-frontend display, asset serving and Codex compatibility resolution remain future
-work. Codex remains the sole orchestrator. Chat Completions compatibility is not
+Google integration, provider switching, frontend display, asset serving and verified
+Codex compatibility resolution remain future work. NVIDIA NIM discovery is
+implemented conservatively and its hosted Codex protocol compatibility is unverified. Codex remains the sole orchestrator. Chat Completions compatibility is not
 Codex compatibility; later explicit classification can use the existing
 backend-internal `provider-compatibility.contracts.ts` tiers (direct, verified
 gateway, CLUE-only, unsupported). No classification is inferred here.

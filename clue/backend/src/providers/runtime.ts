@@ -7,7 +7,7 @@ import { ProviderError, normalizeProviderError, type ProviderErrorAdapter } from
 import { parseProviderManifest, providerMetadataFromManifest, type ProviderManifest } from './manifest.js';
 import { type IProvider, type ProviderLoader, type ProviderModule, type ProviderOperationContext } from './provider.js';
 import { InMemoryProviderRegistry } from './registry.js';
-import { providerModelSchema, type ProviderMetadata } from './types.js';
+import { providerModelSchema, type ProviderMetadata, type ProviderChatRequest, type ProviderChatStreamEvent } from './types.js';
 
 export type ProviderState = 'DISCOVERED' | 'MANIFEST_VALIDATED' | 'MODULE_LOADED' | 'CONFIG_VALIDATED' | 'INITIALIZED' | 'REGISTERED' | 'AVAILABLE' | 'FAILED' | 'DISPOSED';
 export interface ProviderStatus { readonly directory: string; readonly id?: string | undefined; readonly state: ProviderState; readonly error?: ReturnType<ProviderError['toSerializable']> | undefined; readonly failedAt?: ProviderState | undefined; }
@@ -177,7 +177,7 @@ export class ProviderRuntime implements ProviderLoader {
       const config = await (module as ProviderModule).resolveConfig(Object.freeze({ ...this.#env }));
       if (!config || typeof config !== 'object' || Array.isArray(config)) throw new ProviderError({ kind: 'invalid_configuration', providerId: id });
       const validation = implementation.validateConfig(config);
-      if (!validation || validation.ok !== true) throw new ProviderError({ kind: 'invalid_configuration', providerId: id });
+      if (!validation || validation.ok !== true) throw new ProviderError({ kind: 'invalid_configuration', providerId: id, ...(validation?.reason === 'missing_credentials' ? { field: 'credentials' as const } : {}) });
       stage = 'CONFIG_VALIDATED'; this.state(directory, stage, id);
       // Never give a plugin a logging channel that might serialize raw provider data.
       await implementation.initialize(config, { logger: new NoOpLogger() });
@@ -199,7 +199,7 @@ export class ProviderRuntime implements ProviderLoader {
         catch { try { this.logger.warn('Provider cleanup failed', { providerId: id }); } catch { /* best effort */ } }
       }
       const safe = error instanceof ProviderError && (error.kind === 'invalid_manifest' || error.kind === 'invalid_configuration')
-        ? new ProviderError({ kind: error.kind, providerId: id, ...(error.kind === 'invalid_manifest' && error.message.startsWith('Invalid provider logo.') ? { field: 'logo' as const } : {}) })
+        ? new ProviderError({ kind: error.kind, providerId: id, ...(error.field ? { field: error.field } : {}) })
         : normalizeProviderError(error, id ?? 'unknown', adapter);
       this.state(directory, 'FAILED', id, safe, stage);
       throw safe;
@@ -226,6 +226,19 @@ export class ProviderRuntime implements ProviderLoader {
         if (!Array.isArray(models)) throw new Error('invalid models');
         return models.map((model) => { const parsed = providerModelSchema.parse(model); if (parsed.providerId !== metadata.id) throw new Error('invalid provider'); return parsed; });
       }, context),
+      ...(typeof impl.completeChat === 'function' ? {
+        completeChat: (request: ProviderChatRequest, context?: ProviderOperationContext) =>
+          guard(() => impl.completeChat!(request, context), context),
+      } : {}),
+      ...(typeof impl.streamChat === 'function' ? {
+        streamChat: (request: ProviderChatRequest, context?: ProviderOperationContext): AsyncIterable<ProviderChatStreamEvent> => ({
+          async *[Symbol.asyncIterator]() {
+            if (!active) throw new ProviderError({ kind: 'unavailable', providerId: metadata.id, correlationId: context?.correlationId });
+            try { yield* impl.streamChat!(request, context); }
+            catch (error) { throw normalizeProviderError(error, metadata.id, adapter, context?.correlationId); }
+          },
+        }),
+      } : {}),
       getModel: (id: string, context?: ProviderOperationContext) => guard(async () => {
         const model = await impl.getModel(id, context);
         if (model === undefined) return undefined;

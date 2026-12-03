@@ -386,7 +386,8 @@ export class CodexAppServerClient {
         const handler = this.serverRequestHandler;
         if (!handler) {
           void this.respondError(request.id, -32601, 'No CLUE handler is registered for this Codex request.')
-            .catch(() => this.fail(new CodexAppServerTransportError('write', 'Could not reject an unhandled Codex request.')));
+            .catch(() => this.fail(new CodexAppServerTransportError('write', 'Could not reject an unhandled Codex request.')))
+            .finally(() => this.respondedServerRequests.delete(request.id));
         } else {
           // EventEmitter does not observe promises returned by async listeners. Dispatch
           // the single protocol handler explicitly so rejected approvals cannot become

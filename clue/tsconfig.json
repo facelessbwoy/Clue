@@ -27,16 +27,9 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "rootDir": "./",
-    "outDir": "./dist",
-    "paths": {
-      "@clue/shared": ["./shared/dist/index.d.ts"],
-      "@clue/backend": ["./backend/dist/index.d.ts"],
-      "@clue/frontend": ["./frontend/dist/index.d.ts"]
-    }
+    "outDir": "./dist"
   },
-  "files": [
-    "index.ts"
-  ],
+  "files": ["index.ts"],
   "references": [
     { "path": "./shared" },
     { "path": "./backend" },

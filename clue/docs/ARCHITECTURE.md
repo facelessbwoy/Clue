@@ -90,12 +90,34 @@ CLUE establishes OpenAI Codex (`codex app-server`) as its **exclusive AI agent o
 - **CLUE Core Role**: Owns hosting, module registry, dependency injection, event distribution, security sandboxing, per-user isolation (one `codex app-server` process + isolated `CODEX_HOME` per user), platform-managed API credential injection, standard MCP tool enforcement (`experimentalApi: false`), and 4-ID session/thread/turn persistence.
 - **Strict Prohibition**: Alternative reasoning engines, provider fallbacks, homemade prompt loops, or secondary planners are prohibited.
 - **Design Specifications**:
+  - [Master Implementation Roadmap (Phases 5–14)](./MASTER_ROADMAP.md)
   - [ADR-001: Codex App Server Selection](./ADR_001_CODEX_APP_SERVER.md)
   - [Codex Integration Architecture](./CODEX_INTEGRATION_ARCHITECTURE.md)
 
 ---
 
-## 5. Build Strategy
+## 5. Plug-and-Play Provider Architecture & Codex Compatibility Boundary
+
+Model providers will reside under `backend/src/services/providers/` with a manifest-driven plugin structure (`base/`, `google/`, `nvidia/`, and future vendor directories):
+- **Manifest Discovery & Fault Isolation**: Each provider declares metadata, capabilities, and required env credential references in YAML (never raw secrets). `ProviderLoader` validates each manifest independently so an invalid provider fails without blocking valid providers.
+- **Zero Central Coupling**: Registering a new provider requires no edits to central switch statements, Codex runtime internals, or frontend model selectors.
+- **Explicit Compatibility Classification**: Provider connectivity to CLUE does **not** guarantee Codex runtime usability. Every provider/model is classified against pinned Codex configuration/wire rules as **(1) Directly Codex-compatible**, **(2) Usable via a separately tested compatibility gateway**, **(3) CLUE-connectable (non-Codex scope)**, or **(4) Not currently usable by Codex**. Google Gemini, Vertex AI, NVIDIA NIM, OpenAI Chat Completions, and OpenAI Responses are not interchangeable and remain **Unverified** until Phase 5/6 schema verification.
+
+---
+
+## 6. Modular Frontend Architecture & Boundaries
+
+Target frontend module structure (`frontend/src/`):
+- `app/` (`bootstrap/`, `providers/`, `router/`, `app.tsx`) — application shell and route guards.
+- `core/` (`api/`, `state/`, `events/`, `configuration/`, `errors/`) — typed HTTP/SSE communication and normalized client error/state layers.
+- `modules/` (`chat/`, `conversations/`, `providers/`, `approvals/`, `settings/`, `workspace/`) — independent feature modules driven by backend APIs and dynamic provider/model discovery.
+- `components/` (`ui/`, `layout/`, `shared/`) and `styles/` — accessible design-system primitives and layout tokens.
+
+UI framework and build tooling choices remain **Unverified / Deferred to Phase 10**. `@clue/frontend` may import only `@clue/shared` and never imports `@clue/backend` internals or raw Codex identifiers.
+
+---
+
+## 7. Build Strategy
 
 The monorepo uses **TypeScript Project References** (`composite: true`) with `NodeNext` module resolution:
 
@@ -105,7 +127,7 @@ The monorepo uses **TypeScript Project References** (`composite: true`) with `No
 
 ---
 
-## 6. Shared Contract Ownership
+## 8. Shared Contract Ownership
 
 `@clue/shared` acts as the single source of truth for platform invariants:
 

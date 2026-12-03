@@ -125,6 +125,11 @@ clue/backend/src/services/orchestration/codex/
 2. **Thread History & Fork Schema Verification:** Run `codex app-server generate-json-schema` against the pinned Phase 5 binary to lock exact wire fields for `thread.id`, `thread.sessionId` (especially on `thread/fork`), `thread/read` pagination, and usage/token payloads.
 3. **Interactive Elicitation (`item/tool/requestUserInput`):** Remains gated behind `experimentalApi: false` initially; revisit only after pinned schema validation.
 
+### 3.4 Provider-to-Codex Compatibility Boundary
+- **Codex Exclusivity:** Adding plug-and-play providers (`backend/src/services/providers/`) never introduces a second orchestration loop. Only Codex executes agent turns.
+- **Explicit Compatibility Contract:** Codex communicates with custom upstream endpoints strictly through verified `[model_providers.*]` settings (`wire_api`, `base_url`, `env_key`) in isolated `$CODEX_HOME/config.toml` (where current Codex releases mandate `wire_api = "responses"`).
+- **Non-Interchangeability & Tiered Status:** Google Gemini, Vertex AI, NVIDIA NIM, OpenAI Chat Completions, and OpenAI Responses are not interchangeable. Each provider's compatibility status (*Directly Codex-compatible*, *Usable via verified compatibility gateway*, *CLUE-connectable only*, or *Not usable by Codex*) must be verified in Phases 5–6 against the pinned Codex schema; any translation gateway must be a separately tested subsystem (see `./MASTER_ROADMAP.md` Section 3.2).
+
 ---
 
 ## 4. Deliverable 3 — Dependency & Communication Diagram
@@ -530,7 +535,9 @@ export interface CodexUsageAttributionRecord {
 
 ---
 
-## 12. Deliverable 12 — Phase 5 Implementation Plan
+## 12. Deliverable 12 — Codex Subsystem Build Sequence (Mapped to Master Roadmap Phases 5–12)
+
+> See `./MASTER_ROADMAP.md` for full cross-platform sequencing: Step 1 aligns with **Phase 5**, provider compatibility gates align with **Phase 6**, runtime steps (Steps 2–6) execute in **Phase 7**, and authenticated MCP tool exposure integrates in **Phase 12**.
 
 Each step is independently buildable and unit-testable (mocking `CodexTransport` / fake child streams before integrating the real `codex` binary):
 

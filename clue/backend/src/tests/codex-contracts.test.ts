@@ -1,0 +1,281 @@
+/**
+ * Backend-internal tests for Phase 5 Step 1 Codex 0.173.0 Protocol Contracts,
+ * 6-ID Separation, Pinned Version Manifest, and Provider Compatibility Contracts.
+ */
+
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync } from 'node:fs';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { asEntityId, asUUID } from '@clue/shared';
+import {
+  asCodexThreadId,
+  asCodexSessionId,
+  asCodexTurnId,
+  asCodexItemId,
+  asCodexProcessId,
+  asCodexApprovalCallbackId,
+  PINNED_CODEX_CLI_VERSION,
+  codexJsonRpcEnvelopeSchema,
+  codexTurnStatusWireSchema,
+  codexThreadIdentityWireSchema,
+  codexCommandApprovalDecisionWireSchema,
+  codexFileChangeApprovalDecisionWireSchema,
+  codexCommandApprovalParamsWireSchema,
+  codexFileChangeApprovalParamsWireSchema,
+  codexInitializeResultMetaSchema,
+  codexShutdownErrorDataSchema,
+  codexSessionRecordSchema,
+  providerCodexCompatibilitySchema,
+  type CodexSessionRecord,
+  type CodexPendingApprovalRecord,
+} from '../index.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+const backendRoot = resolve(__dirname, '..', '..');
+
+describe('Backend Codex Protocol Verification & Compatibility Contracts', () => {
+  it('pins exact @openai/codex version and configures on-demand gitignored schema generation', () => {
+    const backendPkg = JSON.parse(
+      readFileSync(resolve(backendRoot, 'package.json'), 'utf8')
+    ) as {
+      dependencies?: Record<string, string>;
+      scripts?: Record<string, string>;
+    };
+
+    const declaredVersion = backendPkg.dependencies?.['@openai/codex'];
+    assert.equal(declaredVersion, PINNED_CODEX_CLI_VERSION);
+    assert.equal(declaredVersion?.startsWith('^'), false);
+    assert.equal(declaredVersion?.startsWith('~'), false);
+    assert.notEqual(declaredVersion, 'latest');
+
+    assert.ok(backendPkg.scripts?.['codex:generate-schemas']?.includes('generate-ts'));
+    assert.ok(backendPkg.scripts?.['codex:generate-schemas']?.includes('generate-json-schema'));
+
+    const gitignore = readFileSync(resolve(backendRoot, '..', '.gitignore'), 'utf8');
+    assert.equal(gitignore.includes('backend/protocol/codex/'), true);
+    assert.equal(existsSync(resolve(backendRoot, 'src/api/codex-protocol.contracts.ts')), true);
+  });
+
+  it('maintains distinct non-interchangeable identifiers across CLUE and Codex lifecycles', () => {
+    const clueSessionId = asEntityId('clue-sess-001');
+    const codexThreadId = asCodexThreadId('01950000-0000-7000-8000-000000000101');
+    const forkedThreadId = asCodexThreadId('01950000-0000-7000-8000-000000000102');
+    const codexSessionId = asCodexSessionId('01950000-0000-7000-8000-000000000100');
+    const codexTurnId = asCodexTurnId('01950000-0000-7000-8000-000000000201');
+    const clueApprovalId = asUUID('123e4567-e89b-12d3-a456-426614174000');
+    const codexItemId = asCodexItemId('item_01');
+
+    const forkedSession: CodexSessionRecord = {
+      clueSessionId,
+      ownerUserId: asEntityId('user-1'),
+      workspaceRoot: '/workspaces/user-1/repo',
+      codexThreadId: forkedThreadId,
+      codexSessionId,
+      parentClueSessionId: asEntityId('clue-sess-000'),
+      forkedFromCodexThreadId: codexThreadId,
+      activeCodexTurnId: codexTurnId,
+      status: 'running',
+      createdAt: 1733196000000,
+      updatedAt: 1733196001000,
+    };
+
+    const approvalRecord: CodexPendingApprovalRecord = {
+      clueApprovalId,
+      userId: asEntityId('user-1'),
+      clueSessionId,
+      codexThreadId: forkedThreadId,
+      codexSessionId,
+      codexTurnId,
+      codexItemId,
+      codexApprovalCallbackId: asCodexApprovalCallbackId('cb-uuid-1'),
+      rpcProcessId: asCodexProcessId('proc-user-1'),
+      jsonRpcId: 42,
+      kind: 'command_execution',
+      expiresAt: 1733196300000,
+    };
+
+    assert.notEqual(forkedSession.codexThreadId, forkedSession.codexSessionId);
+    assert.notEqual(forkedSession.clueSessionId, forkedSession.codexThreadId);
+    assert.notEqual(forkedSession.codexThreadId, forkedSession.forkedFromCodexThreadId);
+    assert.notEqual(approvalRecord.clueApprovalId, approvalRecord.codexApprovalCallbackId);
+
+    const parsed = codexSessionRecordSchema.safeParse(forkedSession);
+    assert.equal(parsed.success, true);
+  });
+
+  it('validates pinned v0.173.0 JSONL framing, initialize meta, thread identity, and turn status', () => {
+    // Wire omits "jsonrpc": "2.0"
+    assert.equal(
+      codexJsonRpcEnvelopeSchema.safeParse({
+        id: 1,
+        method: 'initialize',
+        params: { clientInfo: { name: 'clue', version: '0.1.0' } },
+      }).success,
+      true
+    );
+
+    assert.equal(
+      codexJsonRpcEnvelopeSchema.safeParse({
+        method: 'turn/started',
+        params: { threadId: 't-1', turn: { id: 'turn-1' } },
+      }).success,
+      true
+    );
+
+    assert.equal(
+      codexInitializeResultMetaSchema.safeParse({
+        userAgent: 'codex-app-server/0.173.0',
+        codexHome: '/tmp/clue-codex-homes/u1',
+        platformFamily: 'unix',
+        platformOs: 'linux',
+      }).success,
+      true
+    );
+
+    assert.equal(
+      codexThreadIdentityWireSchema.safeParse({
+        id: 'thread-fork-2',
+        sessionId: 'session-root-1',
+        forkedFromId: 'thread-root-1',
+        parentThreadId: null,
+      }).success,
+      true
+    );
+
+    assert.equal(codexTurnStatusWireSchema.safeParse('inProgress').success, true);
+    assert.equal(codexTurnStatusWireSchema.safeParse('in_progress').success, false);
+    assert.equal(
+      codexShutdownErrorDataSchema.safeParse({ reason: 'serverShuttingDown' }).success,
+      true
+    );
+  });
+
+  it('validates pinned v0.173.0 approval payloads and decisions', () => {
+    assert.equal(
+      codexCommandApprovalParamsWireSchema.safeParse({
+        kind: 'command',
+        threadId: 'thread-1',
+        turnId: 'turn-1',
+        itemId: 'item-1',
+        startedAtMs: 1733196000123,
+        approvalId: null,
+        environmentId: null,
+        command: 'npm test',
+        cwd: '/workspace',
+      }).success,
+      true
+    );
+
+    assert.equal(
+      codexFileChangeApprovalParamsWireSchema.safeParse({
+        threadId: 'thread-1',
+        turnId: 'turn-1',
+        itemId: 'item-2',
+        startedAtMs: 1733196000456,
+        reason: 'Write output',
+      }).success,
+      true
+    );
+
+    assert.equal(codexCommandApprovalDecisionWireSchema.safeParse('accept').success, true);
+    assert.equal(
+      codexCommandApprovalDecisionWireSchema.safeParse({
+        acceptWithExecpolicyAmendment: { execpolicy_amendment: ['npm', 'test'] },
+      }).success,
+      true
+    );
+    assert.equal(codexFileChangeApprovalDecisionWireSchema.safeParse('decline').success, true);
+  });
+
+  it('validates all four provider-to-Codex compatibility classifications and enforces responses wireApi', () => {
+    const direct = providerCodexCompatibilitySchema.safeParse({
+      provider: { providerId: 'openai', displayName: 'OpenAI' },
+      model: { modelId: 'gpt-5', displayName: 'GPT-5' },
+      tier: 'directly_codex_compatible',
+      codexUsable: true,
+      verified: true,
+      configRequirements: {
+        codexProviderType: 'openai',
+        wireApi: 'responses',
+        envKeyName: 'OPENAI_API_KEY',
+        requiresOpenaiAuth: true,
+      },
+      verificationNote: 'Native Codex 0.173.0 Responses API support.',
+    });
+    assert.equal(direct.success, true);
+
+    const gateway = providerCodexCompatibilitySchema.safeParse({
+      provider: { providerId: 'custom-proxy', displayName: 'Validated Gateway' },
+      model: { modelId: 'model-a' },
+      tier: 'verified_gateway_compatible',
+      codexUsable: true,
+      verified: true,
+      gatewaySubsystemId: 'responses-gateway-v1',
+      configRequirements: {
+        codexProviderType: 'customGateway',
+        wireApi: 'responses',
+        baseUrlEnvOrValue: 'CLUE_GATEWAY_URL',
+        envKeyName: 'CLUE_GATEWAY_API_KEY',
+        requiresOpenaiAuth: false,
+      },
+      verificationNote: 'Bridged via separately verified Responses API gateway.',
+    });
+    assert.equal(gateway.success, true);
+
+    const clueOnly = providerCodexCompatibilitySchema.safeParse({
+      provider: { providerId: 'google', displayName: 'Google Gemini' },
+      model: { modelId: 'gemini-2.5-pro' },
+      tier: 'clue_connectable_only',
+      codexUsable: false,
+      verified: false,
+      reason: 'Gemini Developer API protocol is unverified against Codex responses wire_api.',
+    });
+    assert.equal(clueOnly.success, true);
+
+    const incompatible = providerCodexCompatibilitySchema.safeParse({
+      provider: { providerId: 'nvidia', displayName: 'NVIDIA NIM' },
+      model: { modelId: 'llama-3.3-70b-instruct' },
+      tier: 'not_codex_usable',
+      codexUsable: false,
+      verified: false,
+      reason: 'Chat Completions endpoints are unsupported by Codex 0.173.0 WireApi ("responses" only).',
+    });
+    assert.equal(incompatible.success, true);
+
+    // Reject claiming direct Codex compatibility with legacy "chat" wire_api
+    const invalidLegacyChat = providerCodexCompatibilitySchema.safeParse({
+      provider: { providerId: 'nvidia', displayName: 'NVIDIA NIM' },
+      model: { modelId: 'llama-3.3-70b-instruct' },
+      tier: 'directly_codex_compatible',
+      codexUsable: true,
+      verified: true,
+      configRequirements: {
+        codexProviderType: 'customGateway',
+        wireApi: 'chat',
+        envKeyName: 'NVIDIA_API_KEY',
+        requiresOpenaiAuth: false,
+      },
+      verificationNote: 'Invalid claim',
+    });
+    assert.equal(invalidLegacyChat.success, false);
+
+    // Reject gateway compatibility without specifying gatewaySubsystemId
+    const invalidGatewayMissingSubsystem = providerCodexCompatibilitySchema.safeParse({
+      provider: { providerId: 'google', displayName: 'Google' },
+      model: { modelId: 'gemini-2.5-pro' },
+      tier: 'verified_gateway_compatible',
+      codexUsable: true,
+      verified: true,
+      configRequirements: {
+        codexProviderType: 'customGateway',
+        wireApi: 'responses',
+        requiresOpenaiAuth: false,
+      },
+      verificationNote: 'Missing gateway subsystem ID',
+    });
+    assert.equal(invalidGatewayMissingSubsystem.success, false);
+  });
+});

@@ -14,10 +14,12 @@
   "scripts": {
     "build": "tsc -b",
     "type-check": "tsc --noEmit",
-    "clean": "rm -rf dist tsconfig.tsbuildinfo"
+    "clean": "rm -rf dist tsconfig.tsbuildinfo",
+    "codex:generate-schemas": "codex app-server generate-ts --out protocol/codex/ts && codex app-server generate-json-schema --out protocol/codex/json-schema"
   },
   "dependencies": {
     "@clue/shared": "*",
+    "@openai/codex": "0.173.0",
     "zod": "^3.24.2"
   },
   "devDependencies": {

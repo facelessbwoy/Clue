@@ -1,59 +1,96 @@
 /**
- * Public Backend API & Phase 4 Codex Integration Boundary.
+ * Reconciled Backend Orchestration Port & Security Boundary (Phase 5 Step 1).
  *
  * ARCHITECTURAL INVARIANT:
- * OpenAI Codex is CLUE's exclusive agent orchestration engine.
- * Codex owns the reasoning, planning, and execution coordination loop.
- * CLUE provides the host container, security enforcement, module management,
- * persistence, and event delivery infrastructure.
+ * OpenAI Codex (`codex app-server`, pinned v0.173.0) is CLUE's exclusive agent
+ * orchestration engine. Codex owns reasoning, planning, and execution loops.
+ * CLUE owns user identity, workspace ACLs, policy enforcement, persistence,
+ * process isolation, and streaming delivery via @clue/shared contracts.
  *
  * Alternative reasoning engines, fallback planners, and homemade LLM loops
- * are strictly prohibited by this architectural boundary.
+ * are strictly prohibited by this boundary.
  */
 
-import type { UUID, CorrelationId, Timestamp } from '@clue/shared';
+import type {
+  AgentSessionSummary,
+  AgentStreamEventEnvelope,
+  ApprovalDecision,
+  CorrelationId,
+  EntityId,
+  ProviderModelReference,
+  UUID,
+} from '@clue/shared';
 
-export type AgentSessionState =
-  | 'idle'
-  | 'planning'
-  | 'executing'
-  | 'awaiting_approval'
-  | 'completed'
-  | 'cancelled'
-  | 'failed';
+export * from './codex-protocol.contracts.js';
+export * from './provider-compatibility.contracts.js';
 
-export interface AgentExecutionRequest {
-  readonly sessionId: string;
+/** Authenticated backend execution principal (never sourced blindly from client claims) */
+export interface ExecutionPrincipal {
+  readonly userId: EntityId;
+  readonly roles: ReadonlyArray<string>;
+}
+
+/** Backend-computed Codex sandbox mode enforced per session/turn */
+export type BackendSandboxPolicy = 'read-only' | 'workspace-write';
+
+/** Backend-computed Codex approval policy enforced per session/turn */
+export type BackendApprovalPolicy = 'untrusted' | 'on-request';
+
+export interface CreateAgentSessionInput {
+  readonly principal: ExecutionPrincipal;
+  readonly workspaceRoot: string;
+  readonly title?: string | undefined;
+  readonly modelRef?: ProviderModelReference | undefined;
+}
+
+export interface ForkAgentSessionInput {
+  readonly principal: ExecutionPrincipal;
+  readonly sourceSessionId: EntityId;
+  readonly workspaceRoot?: string | undefined;
+  readonly title?: string | undefined;
+}
+
+export interface BackendSubmitTurnInput {
+  readonly principal: ExecutionPrincipal;
+  readonly sessionId: EntityId;
   readonly prompt: string;
-  readonly context?: Record<string, unknown> | undefined;
+  readonly sandboxPolicy: BackendSandboxPolicy;
+  readonly approvalPolicy: BackendApprovalPolicy;
+  readonly modelRef?: ProviderModelReference | undefined;
   readonly correlationId?: CorrelationId | undefined;
 }
 
-export interface AgentExecutionEvent<T = unknown> {
-  readonly id: UUID;
-  readonly sessionId: string;
-  readonly type: 'plan_created' | 'tool_call_requested' | 'tool_call_completed' | 'output_chunk' | 'state_changed' | 'error';
-  readonly timestamp: Timestamp;
-  readonly payload: T;
+export interface BackendInterruptTurnInput {
+  readonly principal: ExecutionPrincipal;
+  readonly sessionId: EntityId;
+  readonly turnId: EntityId;
+  readonly reason?: string | undefined;
 }
 
-export interface ToolApprovalRequest {
-  readonly approvalId: string;
-  readonly sessionId: string;
-  readonly toolName: string;
-  readonly parameters: Record<string, unknown>;
-  readonly riskLevel: 'low' | 'medium' | 'high';
+export interface BackendSubmitApprovalInput {
+  readonly principal: ExecutionPrincipal;
+  readonly sessionId: EntityId;
+  readonly approvalId: UUID;
+  readonly decision: ApprovalDecision;
+  readonly reason?: string | undefined;
 }
 
 /**
- * Dedicated contract for the Phase 4 Codex Agent Subsystem.
- * The implementation will be integrated as a first-class module in Phase 4.
+ * Reconciled public orchestration port implemented by the Phase 7 Codex runtime module.
+ * Replaces the pre-verification Phase 4 draft contract.
  */
-export interface CodexAgentContract {
+export interface CodexOrchestratorPort {
   readonly engineName: 'openai-codex';
-  createSession(metadata?: Record<string, unknown>): Promise<{ sessionId: string }>;
-  execute(request: AgentExecutionRequest): Promise<AsyncIterable<AgentExecutionEvent>>;
-  cancelSession(sessionId: string, reason?: string): Promise<void>;
-  submitToolApproval(approvalId: string, approved: boolean): Promise<void>;
-  getSessionState(sessionId: string): Promise<AgentSessionState>;
+  createSession(input: CreateAgentSessionInput): Promise<AgentSessionSummary>;
+  forkSession(input: ForkAgentSessionInput): Promise<AgentSessionSummary>;
+  getSession(principal: ExecutionPrincipal, sessionId: EntityId): Promise<AgentSessionSummary>;
+  archiveSession(principal: ExecutionPrincipal, sessionId: EntityId): Promise<void>;
+  submitTurn(input: BackendSubmitTurnInput): Promise<{ turnId: EntityId }>;
+  interruptTurn(input: BackendInterruptTurnInput): Promise<void>;
+  submitApproval(input: BackendSubmitApprovalInput): Promise<void>;
+  subscribeSessionEvents(
+    principal: ExecutionPrincipal,
+    sessionId: EntityId,
+    handler: (event: AgentStreamEventEnvelope) => void
+  ): Promise<() => void>;
 }

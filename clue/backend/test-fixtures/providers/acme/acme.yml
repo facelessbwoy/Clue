@@ -1,0 +1,11 @@
+id: acme
+name: Acme Example
+version: 1.0.0
+entry: ./base.js
+logo:
+  type: asset
+  value: ./assets/logo.svg
+capabilities:
+  textGeneration: true
+authentication:
+  type: apiKey

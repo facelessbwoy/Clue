@@ -1,0 +1,14 @@
+# Documentation example only: no Google integration or assets are provided.
+id: google
+name: Google
+version: 0.1.0
+description: Example future provider module
+logo:
+  type: url
+  value: https://example.com/google.svg
+entry: ./index.js
+# Empty means unverified, not unsupported or supported.
+capabilities: {}
+authentication:
+  type: apiKey
+  description: Example credential method

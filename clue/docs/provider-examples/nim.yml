@@ -1,0 +1,13 @@
+# Documentation example only: no NVIDIA integration or assets are provided.
+id: nim
+name: NVIDIA NIM
+version: 0.1.0
+description: Example future provider module
+logo:
+  type: asset
+  value: ./assets/logo.svg
+entry: ./index.js
+capabilities: {}
+authentication:
+  type: apiKey
+  description: Example credential method

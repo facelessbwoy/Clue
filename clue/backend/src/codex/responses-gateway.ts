@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { ProviderRuntime } from '../providers/runtime.js';
 import type { IProvider } from '../providers/provider.js';
+import { CodexAppServerClient } from './app-server-client.js';
 
 interface GatewayRegistration { readonly token: string; readonly providerId: string; readonly modelId: string; }
 export interface CodexResponsesGatewayOptions {
@@ -181,4 +182,55 @@ export function codexResponsesGatewayArgs(lease: CodexGatewayLease): string[] {
     '-c', 'model_providers.clue-nvidia.requires_openai_auth=false',
     '-c', 'model_providers.clue-nvidia.env_http_headers={ "Authorization" = "CLUE_CODEX_GATEWAY_AUTH" }',
   ];
+}
+
+
+export interface StartNvidiaCodexAppServerOptions {
+  readonly gateway: CodexResponsesGateway;
+  readonly modelId: string;
+  readonly cwd: string;
+  readonly codexHome: string;
+  readonly executable?: string;
+  readonly env?: NodeJS.ProcessEnv;
+}
+
+/**
+ * Start a real Codex app-server session against NVIDIA NIM through CLUE's local
+ * Responses gateway. The child receives only the ephemeral gateway token.
+ */
+export async function startNvidiaCodexAppServer(options: StartNvidiaCodexAppServerOptions): Promise<{
+  readonly client: CodexAppServerClient;
+  readonly lease: CodexGatewayLease;
+  stop(): Promise<void>;
+}> {
+  const lease = await options.gateway.register('nvidia', options.modelId);
+  const environment = {
+    ...process.env,
+    ...(options.env ?? {}),
+    ...codexResponsesGatewayEnvironment(lease),
+  };
+  const client = new CodexAppServerClient({
+    cwd: options.cwd,
+    codexHome: options.codexHome,
+    ...(options.executable ? { executable: options.executable } : {}),
+    args: [...codexResponsesGatewayArgs(lease), 'app-server', '--listen', 'stdio://'],
+    env: environment,
+  });
+  try {
+    await client.start();
+  } catch (error) {
+    lease.dispose();
+    throw error;
+  }
+  let stopped = false;
+  return {
+    client,
+    lease,
+    async stop(): Promise<void> {
+      if (stopped) return;
+      stopped = true;
+      try { await client.stop(); }
+      finally { lease.dispose(); }
+    },
+  };
 }

@@ -21,6 +21,7 @@ import { ApplicationLifecycle } from '../lifecycle/application-lifecycle.js';
 import { ShutdownManager } from '../shutdown/shutdown-manager.js';
 import { ProviderRuntime } from '../../providers/runtime.js';
 import { providerEnvironment } from './provider-environment.js';
+import { CodexResponsesGateway } from '../../codex/responses-gateway.js';
 
 export const BackendTokens = {
   Config: createToken<BackendConfig>('BackendConfig'),
@@ -42,6 +43,7 @@ export interface ApplicationHost {
   readonly eventBus: IEventBus;
   readonly logger: ILogger;
   readonly providerRuntime: ProviderRuntime;
+  readonly codexResponsesGateway: CodexResponsesGateway;
   start(): Promise<void>;
   stop(reason?: string): Promise<void>;
   checkHealth(): Promise<SystemHealthReport>;
@@ -118,6 +120,7 @@ export function createApplicationHost(options: BootstrapOptions = {}): Applicati
   const moduleManager = container.resolve(BackendTokens.ModuleManager);
   const eventBus = container.resolve(BackendTokens.EventBus);
   const providerRuntime = container.resolve(BackendTokens.ProviderRuntime);
+  const codexResponsesGateway = new CodexResponsesGateway({ providers: providerRuntime });
 
   // Register shutdown hooks:
   // ShutdownManager executes hooks in LIFO (last-in, first-out) order.
@@ -135,6 +138,11 @@ export function createApplicationHost(options: BootstrapOptions = {}): Applicati
 
   shutdownManager.addHook(async () => {
     await providerRuntime.dispose();
+  });
+
+  // Stop the gateway before provider disposal (shutdown hooks execute LIFO).
+  shutdownManager.addHook(async () => {
+    await codexResponsesGateway.stop();
   });
 
   // Attach OS process signals if requested
@@ -161,6 +169,7 @@ export function createApplicationHost(options: BootstrapOptions = {}): Applicati
     eventBus,
     logger: rootLogger,
     providerRuntime,
+    codexResponsesGateway,
 
     async start(): Promise<void> {
       if (lifecycle.isReady()) {

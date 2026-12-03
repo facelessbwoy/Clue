@@ -111,6 +111,8 @@ const CODEX_ENV_ALLOWLIST = [
   'HTTP_PROXY',
   'HTTPS_PROXY',
   'NO_PROXY',
+  // Ephemeral local-gateway bearer token only; never a provider credential.
+  'CLUE_CODEX_GATEWAY_AUTH',
 ] as const;
 
 /**

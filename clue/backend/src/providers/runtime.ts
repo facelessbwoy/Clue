@@ -213,6 +213,10 @@ export class ProviderRuntime implements ProviderLoader {
     };
     const wrapped: IProvider = Object.freeze({
       metadata,
+      ...(typeof impl.codexResponses === 'function' ? {
+        codexResponses: (request: unknown, signal?: AbortSignal) =>
+          guard(() => impl.codexResponses!(request, signal), undefined),
+      } : {}),
       validateConfig: () => ({ ok: false as const, issues: [] }),
       initialize: async () => { throw new ProviderError({ kind: 'unavailable', providerId: metadata.id }); },
       dispose: async () => {

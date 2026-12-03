@@ -125,6 +125,25 @@ describe('Backend Codex Protocol Verification & Compatibility Contracts', () => 
       true
     );
 
+    // Validate all four JSON-RPC message variants and reject ambiguous envelopes.
+    for (const validEnvelope of [
+      { id: 'request-1', method: 'initialize', params: {} },
+      { method: 'turn/started', params: {} },
+      { id: 2, result: { ok: true } },
+      { id: 3, error: { code: -32600, message: 'Invalid request' } },
+    ]) {
+      assert.equal(codexJsonRpcEnvelopeSchema.safeParse(validEnvelope).success, true);
+    }
+
+    for (const invalidEnvelope of [
+      { id: 4, method: 'turn/start', result: {} },
+      { id: 5, result: {}, unexpected: true },
+      { method: 'turn/started', id: 6 },
+      { id: 7, error: { code: -32600, message: 'Invalid request', extra: true } },
+    ]) {
+      assert.equal(codexJsonRpcEnvelopeSchema.safeParse(invalidEnvelope).success, false);
+    }
+
     assert.equal(
       codexInitializeResultMetaSchema.safeParse({
         userAgent: 'codex-app-server/0.173.0',
@@ -178,6 +197,19 @@ describe('Backend Codex Protocol Verification & Compatibility Contracts', () => 
         reason: 'Write output',
       }).success,
       true
+    );
+
+    assert.equal(
+      codexCommandApprovalParamsWireSchema.safeParse({
+        kind: 'unrecognized-kind',
+        threadId: 'thread-1',
+        turnId: 'turn-1',
+        itemId: 'item-1',
+        startedAtMs: 1733196000123,
+        environmentId: null,
+      }).success,
+      false,
+      'Unknown approval kinds must be rejected, never coerced to command'
     );
 
     assert.equal(codexCommandApprovalDecisionWireSchema.safeParse('accept').success, true);

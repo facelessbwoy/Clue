@@ -34,7 +34,9 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          # The version policy is declared once, in clue/package.json engines/.nvmrc.
+          # `npm run test` needs Node's native TypeScript type stripping (22.18+).
+          node-version-file: clue/.nvmrc
           cache: npm
           cache-dependency-path: clue/package-lock.json
 

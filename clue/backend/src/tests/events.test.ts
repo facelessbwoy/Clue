@@ -4,7 +4,13 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { asUUID, ClueError, ErrorCode, type EventEnvelope } from '@clue/shared';
+import {
+  asTimestamp,
+  asUUID,
+  ClueError,
+  ErrorCode,
+  type EventEnvelope,
+} from '@clue/shared';
 import { EventBus } from '../core/events/index.js';
 
 describe('EventBus Infrastructure', () => {
@@ -25,7 +31,7 @@ describe('EventBus Infrastructure', () => {
       id: asUUID('123e4567-e89b-12d3-a456-426614174000'),
       topic: 'user.created',
       source: 'auth-service',
-      timestamp: Date.now(),
+      timestamp: asTimestamp(Date.now()),
       priority: 'normal',
       payload: { username: 'alice' },
     };
@@ -50,7 +56,7 @@ describe('EventBus Infrastructure', () => {
       id: asUUID('123e4567-e89b-12d3-a456-426614174000'),
       topic,
       source: 'test',
-      timestamp: Date.now(),
+      timestamp: asTimestamp(Date.now()),
       priority: 'low',
       payload: {},
     });
@@ -91,7 +97,7 @@ describe('EventBus Infrastructure', () => {
       id: asUUID('123e4567-e89b-12d3-a456-426614174000'),
       topic: 'counter.tick',
       source: 'test',
-      timestamp: Date.now(),
+      timestamp: asTimestamp(Date.now()),
       priority: 'normal',
       payload: {},
     };
@@ -120,7 +126,7 @@ describe('EventBus Infrastructure', () => {
       id: asUUID('123e4567-e89b-12d3-a456-426614174000'),
       topic: 'fault.test',
       source: 'test',
-      timestamp: Date.now(),
+      timestamp: asTimestamp(Date.now()),
       priority: 'normal',
       payload: {},
     };

@@ -5,7 +5,7 @@
  * serialized model (SerializedClueError) to maintain clean security boundaries.
  */
 
-import type { CorrelationId, Timestamp } from '../types/identifiers.js';
+import { asTimestamp, type CorrelationId, type Timestamp } from '../types/identifiers.js';
 import { ErrorCode, type ErrorCategory } from './error-codes.js';
 
 export interface SerializedClueError {
@@ -38,7 +38,7 @@ export class ClueError extends Error {
     this.name = 'ClueError';
     this.code = options.code;
     this.category = options.category ?? 'system';
-    this.timestamp = Date.now();
+    this.timestamp = asTimestamp(Date.now());
     this.correlationId = options.correlationId;
     this.details = options.details;
 

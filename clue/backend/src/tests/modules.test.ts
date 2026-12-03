@@ -81,6 +81,25 @@ describe('Module Management & Dependency Resolution', () => {
     );
   });
 
+  it('stores validated metadata that later mutation cannot change', async () => {
+    const registry = new ModuleRegistry();
+    const container = new Container();
+    const eventBus = new EventBus();
+    const manager = new ModuleManager(registry, container, eventBus);
+
+    const mod = createDummyModule('mod-mutable', ['dep-a']);
+    await manager.registerModule(mod);
+
+    const stored = registry.get(asModuleId('mod-mutable'));
+    assert.ok(stored);
+    assert.equal(Object.isFrozen(stored.metadata.dependencies), true);
+    assert.equal(Object.isFrozen(stored.metadata.capabilities), true);
+
+    // Mutating the caller's arrays after registration must not affect the registry.
+    (mod.metadata.dependencies as string[]).push('dep-b');
+    assert.deepEqual([...stored.metadata.dependencies], ['dep-a']);
+  });
+
   it('resolves deterministic dependency order (topological sort)', () => {
     // mod-c depends on mod-b, mod-b depends on mod-a
     const modA = createDummyModule('mod-a', []);

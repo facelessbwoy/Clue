@@ -4,6 +4,7 @@
 
 import {
   moduleMetadataSchema,
+  asTimestamp,
   ClueError,
   ErrorCode,
   type ModuleId,
@@ -28,22 +29,26 @@ export class ModuleRegistry implements ModuleRegistryContract {
     }
 
     // 2. Reject duplicates
-    if (this.registrations.has(metadata.id)) {
+    const id = validation.data.id;
+    if (this.registrations.has(id)) {
       throw new ClueError({
         code: ErrorCode.MODULE_ALREADY_REGISTERED,
         category: 'contract',
-        message: `Module with ID '${metadata.id}' is already registered`,
-        details: { moduleId: metadata.id },
+        message: `Module with ID '${id}' is already registered`,
+        details: { moduleId: id },
       });
     }
 
     const registration: ModuleRegistration = {
-      metadata,
-      registeredAt: Date.now(),
+      // Store the parsed value rather than the caller's object: it carries the
+      // canonical branded fields and frozen collections, so the registry entry
+      // cannot be changed after validation.
+      metadata: validation.data,
+      registeredAt: asTimestamp(Date.now()),
       status: 'registered',
     };
 
-    this.registrations.set(metadata.id, registration);
+    this.registrations.set(id, registration);
     return registration;
   }
 

@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "description": "CLUE - Modular AI Agent Platform",
+  "engines": {
+    "node": ">=22.18.0 <23"
+  },
   "workspaces": [
     "shared",
     "backend",
@@ -12,10 +15,15 @@
   "scripts": {
     "dev": "tsx index.ts",
     "build": "tsc -b && npm run verify:shared",
-    "type-check": "npm run type-check --workspace=@clue/shared && npm run type-check --workspace=@clue/backend && npm run type-check --workspace=@clue/frontend && tsc --noEmit -p tsconfig.json",
+    "type-check": "npm run type-check --workspace=@clue/shared && npm run type-check --workspace=@clue/backend && npm run type-check --workspace=@clue/frontend && tsc --noEmit -p tsconfig.json && tsc --noEmit -p backend/tsconfig.test.json && tsc --noEmit -p tsconfig.test.json",
     "verify:shared": "node scripts/verify-shared-declarations.mjs",
     "test": "node --test 'tests/**/*.test.ts' 'backend/dist/tests/**/*.test.js'",
-    "clean": "rm -rf dist shared/dist backend/dist frontend/dist tsconfig.tsbuildinfo shared/tsconfig.tsbuildinfo backend/tsconfig.tsbuildinfo frontend/tsconfig.tsbuildinfo"
+    "clean": "rm -rf dist shared/dist backend/dist frontend/dist tsconfig.tsbuildinfo shared/tsconfig.tsbuildinfo backend/tsconfig.tsbuildinfo frontend/tsconfig.tsbuildinfo backend/tsconfig.test.tsbuildinfo"
+  },
+  "dependencies": {
+    "@clue/backend": "*",
+    "@clue/frontend": "*",
+    "@clue/shared": "*"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",

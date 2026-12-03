@@ -3,20 +3,21 @@
  */
 
 import { z } from 'zod';
+import { timestampSchema } from './timestamp.schema.js';
 
 export const healthStatusSchema = z.enum(['healthy', 'degraded', 'unhealthy']);
 
 export const componentHealthSchema = z.object({
   name: z.string().min(1, 'Component name must not be empty'),
   status: healthStatusSchema,
-  timestamp: z.number().int().positive(),
+  timestamp: timestampSchema('Component timestamp must be a positive integer'),
   message: z.string().optional(),
   latencyMs: z.number().nonnegative().optional(),
 });
 
 export const systemHealthReportSchema = z.object({
   status: healthStatusSchema,
-  timestamp: z.number().int().positive(),
+  timestamp: timestampSchema('Report timestamp must be a positive integer'),
   uptimeSeconds: z.number().nonnegative(),
   components: z.record(z.string(), componentHealthSchema),
 });

@@ -2,7 +2,13 @@
  * Central module manager coordinating registration, resolution, and lifecycle operations.
  */
 
-import { ClueError, ErrorCode, type ModuleId } from '@clue/shared';
+import {
+  ClueError,
+  ErrorCode,
+  isValidLifecycleTransition,
+  type LifecycleState,
+  type ModuleId,
+} from '@clue/shared';
 import type { IContainer } from '../container/container.js';
 import type { IEventBus } from '../events/event-bus.js';
 import { NoOpLogger, type ILogger } from '../logging/logger.js';
@@ -14,14 +20,6 @@ import {
 } from './lifecycle-manager.js';
 import type { IClueModule, ModuleContext, ModuleLifecycleState } from './module-contract.js';
 
-export type ModuleManagerState =
-  | 'unstarted'
-  | 'starting'
-  | 'started'
-  | 'stopping'
-  | 'stopped'
-  | 'failed';
-
 export class ModuleManager {
   private readonly modules = new Map<string, IClueModule>();
   private readonly lifecycleManager: ModuleLifecycleManager;
@@ -31,7 +29,7 @@ export class ModuleManager {
   private readonly logger: ILogger;
 
   private orderedModules: IClueModule[] = [];
-  private state: ModuleManagerState = 'unstarted';
+  private state: LifecycleState = 'uninitialized';
 
   constructor(
     registry: ModuleRegistry,
@@ -46,8 +44,17 @@ export class ModuleManager {
     this.lifecycleManager = new ModuleLifecycleManager(this.logger);
   }
 
-  getState(): ModuleManagerState {
+  getState(): LifecycleState {
     return this.state;
+  }
+
+  private transitionTo(nextState: LifecycleState): void {
+    if (!isValidLifecycleTransition(this.state, nextState)) {
+      throw ClueError.lifecycle(
+        `Invalid module manager lifecycle transition from '${this.state}' to '${nextState}'`
+      );
+    }
+    this.state = nextState;
   }
 
   async registerModule(module: IClueModule): Promise<void> {
@@ -76,11 +83,12 @@ export class ModuleManager {
   }
 
   async start(): Promise<void> {
-    if (this.state === 'started') {
+    if (this.state === 'running') {
       return;
     }
 
-    this.state = 'starting';
+    // Rejects a restart from a terminal or failed state before any work is done.
+    this.transitionTo('initializing');
     this.orderedModules = [];
 
     const allModules = Array.from(this.modules.values());
@@ -101,6 +109,8 @@ export class ModuleManager {
 
       // 2. Initialize in dependency order (with auto-rollback on failure)
       await this.lifecycleManager.initialize(this.orderedModules, contextFactory);
+      this.transitionTo('initialized');
+      this.transitionTo('starting');
 
       // 3. Activate in dependency order (with auto-rollback on failure)
       await this.lifecycleManager.activate(this.orderedModules, contextFactory);
@@ -110,9 +120,9 @@ export class ModuleManager {
         this.registry.updateStatus(mod.metadata.id, 'active');
       }
 
-      this.state = 'started';
+      this.transitionTo('running');
     } catch (startupError) {
-      this.state = 'failed';
+      this.transitionTo('failed');
 
       // Ensure registry reflects actual non-active state for rolled-back modules
       for (const mod of this.orderedModules) {
@@ -131,11 +141,11 @@ export class ModuleManager {
   }
 
   async stop(): Promise<void> {
-    if (this.state === 'stopped' || this.state === 'unstarted') {
+    if (this.state === 'stopped') {
       return;
     }
 
-    this.state = 'stopping';
+    this.transitionTo('stopping');
 
     const contextFactory = (mod: IClueModule): ModuleContext => ({
       container: this.container,
@@ -182,9 +192,9 @@ export class ModuleManager {
         });
       }
 
-      this.state = 'stopped';
+      this.transitionTo('stopped');
     } catch (stopError) {
-      this.state = 'failed';
+      this.transitionTo('failed');
       throw stopError;
     }
   }

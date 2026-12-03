@@ -3,6 +3,8 @@
 > **Scope:** Pinned Protocol Verification & Contract Reconciliation (`clue/docs/CODEX_PROTOCOL_VERIFICATION.md`)  
 > **Pinned Version:** `@openai/codex@0.173.0` (`codex-cli 0.173.0`, tag `rust-v0.173.0`)  
 > **Verification Method:** Exact npm package install, pinned CLI schema generation (`generate-ts`, `generate-json-schema`), and `rust-v0.173.0` upstream schema/spec inspection. **Zero live `codex app-server` daemon processes were spawned in this step.**
+>
+> **Phase 5.5 Addendum (2026-12-03):** Sections 3, 5, 6, 8, 9, and 10 were corrected against the pinned `rust-v0.173.0` source tree (`codex-rs/app-server`, `codex-rs/app-server-protocol`, `codex-rs/app-server-transport`) and the generated JSON Schema bundles. The handwritten contracts in `clue/backend/src/api/codex-protocol.contracts.ts` are now compared with those bundles by an automated conformance check; see `clue/docs/CODEX_PROTOCOL_CONFORMANCE.md` and §11.
 
 ---
 
@@ -35,13 +37,16 @@ Verified against `JSONRPCMessage.json`, `InitializeParams.ts`, `InitializeCapabi
   - `JSONRPCNotification`: `{ method: string, params?: unknown }`.
   - `JSONRPCResponse`: `{ id: string | number, result: unknown }`.
   - `JSONRPCError`: `{ id: string | number, error: { code: integer, message: string, data?: unknown } }`.
+  - `RequestId` is `string | i64`: any string (including `""`) or an integer.
+  - `JSONRPCMessage` is `#[serde(untagged)]` with the variant order `Request`, `Notification`, `Response`, `Error`; the first matching variant wins, so a frame carrying both `id` and `method` is a request.
+  - None of the four envelope structs uses `deny_unknown_fields` (`codex-rs/app-server-protocol/src/rpc.rs`), so unknown members are ignored by the server. `result` is required but may be any JSON value, including `null`.
 - **Initialization Sequence:**
   1. Client sends request `"initialize"` with `InitializeParams`:
-     - `clientInfo: { name, title, version }`
-     - `capabilities: { experimentalApi: boolean, requestAttestation: boolean, optOutNotificationMethods?: string[] | null, ... } | null`
-     - CLUE sends `experimentalApi: false` and `requestAttestation: false`.
+     - `clientInfo: { name: string, version: string, title?: string | null }` (`name` and `version` are required).
+     - `capabilities?: { experimentalApi?: boolean, requestAttestation?: boolean, requiredHumanApproval?: boolean, explicitGatewayOauth?: boolean, mcpServerOpenaiFormElicitation?: boolean, optOutNotificationMethods?: string[] | null, extensions?: object | null } | null`. `experimentalApi` and `requestAttestation` are optional booleans that default to `false`; the object is open (`additionalProperties: true`).
+     - CLUE always sends `experimentalApi: false` and `requestAttestation: false` inside a **closed** capabilities object (`codexHandshakeCapabilitiesSchema`, `CLUE_CODEX_HANDSHAKE_CAPABILITIES`) so it can never advertise a capability it does not implement. `requiredHumanApproval` is deliberately never advertised.
   2. Server responds with `InitializeResponse`:
-     - `{ userAgent: string, codexHome: AbsolutePathBuf, platformFamily: string, platformOs: string }`.
+     - `{ userAgent: string, codexHome: AbsolutePathBuf, platformFamily: string, platformOs: string }`; unknown members are tolerated.
      - **Security Note:** `InitializeResponse.codexHome` exposes the server host's `$CODEX_HOME` filesystem path and **must remain strictly backend-internal**.
   3. Client sends `ClientNotification` `{ "method": "initialized" }` before issuing `thread/*` or `turn/*` requests.
 
@@ -66,7 +71,8 @@ Verified against generated `ClientRequest.ts`, `ServerRequest.ts`, `ServerNotifi
   - Streaming deltas: `item/agentMessage/delta`, `item/commandExecution/outputDelta`, `item/commandExecution/terminalInteraction`, `item/fileChange/patchUpdated`, `item/mcpToolCall/progress`, `item/reasoning/summaryTextDelta`, `item/reasoning/summaryPartAdded`, `item/reasoning/textDelta`, `item/plan/delta` (annotated experimental; concatenated deltas may not match completed plan item).
   - **`item/fileChange/outputDelta` is DEPRECATED** and no longer emitted by the server (`FileChangeOutputDeltaNotification.ts`); `item/fileChange/patchUpdated` carries live `FileUpdateChange[]` patches.
 - **Error & Shutdown Semantics:**
-  - Graceful shutdown rejects new admission with JSON-RPC `-32600` and `data: { "reason": "serverShuttingDown" }`.
+  - Graceful shutdown rejects new admission with JSON-RPC `-32600` ("Server is draining; retry after reconnecting") and `data: { "reason": "serverShuttingDown" }`. Unknown methods and bad params are answered with `-32600` ("Invalid request: …"); responses to unknown request `id`s are dropped.
+  - **Overload (`-32001`)** is defined in `codex-rs/app-server/src/error_code.rs` (`OVERLOADED_ERROR_CODE`) and emitted with `data: null` when a request is rejected before it reaches a handler: a full inbound request queue (`CHANNEL_CAPACITY = 128`, `codex-rs/app-server-transport/src/transport/mod.rs`), full in-process queues (`codex-rs/app-server/src/in_process.rs`; a closed channel yields `-32603` instead), concurrent feedback uploads (`feedback_processor.rs`), and more than 64 MCP event streams (`mcp_event_stream.rs`). The pinned protocol carries **no retry, backoff, or idempotency metadata** for it: the Codex TUI retries once after 250 ms and the Python SDK raises `ServerBusyError` only when `data` says `server_overloaded`. CLUE records the code (`CODEX_JSON_RPC_ERROR_CODES.overloaded`) and implements no retry behaviour in Phase 5.
   - `TurnError.codexErrorInfo` surfaces typed domain errors (`serverOverloaded`, `rateLimitExceeded`, `usageLimitExceeded`, `apiKeySpendLimitExceeded`, `sessionBudgetExceeded`, `contextWindowExceeded`, `httpConnectionFailed`, `responseStreamDisconnected`, `unauthorized`, `badRequest`, `sandboxError`, etc.).
 
 ---
@@ -76,13 +82,15 @@ Verified against generated `ClientRequest.ts`, `ServerRequest.ts`, `ServerNotifi
 Verified against `ServerRequest.ts`, `v2/CommandExecutionRequestApprovalParams.ts`, `v2/CommandExecutionApprovalDecision.ts`, `v2/FileChangeRequestApprovalParams.ts`, `v2/FileChangeApprovalDecision.ts`, and `v2/ToolRequestUserInputParams.ts`:
 
 - **`item/commandExecution/requestApproval`:**
-  - Params: `{ kind: CommandExecutionApprovalKind, threadId, turnId, itemId, startedAtMs, approvalId?: string | null, environmentId: string | null, reason?, networkApprovalContext?, command?, cwd?, commandActions?, proposedExecpolicyAmendment?, proposedNetworkPolicyAmendments? }`.
+  - Params: required `threadId`, `turnId`, `itemId`, `startedAtMs`; `kind: CommandExecutionApprovalKind` defaults to `"command"` and `environmentId: string | null` defaults to `null`; optional/nullable `approvalId`, `reason`, `networkApprovalContext`, `command`, `cwd`, `commandActions`, `proposedExecpolicyAmendment`, `proposedNetworkPolicyAmendments`.
   - `CommandExecutionApprovalKind` is exactly `"command" | "humanCommand" | "writeStdin"`. Verified against three artifacts of the pinned version: generated `v2/CommandExecutionApprovalKind.ts` (`codex app-server generate-ts`), generated `codex_app_server_protocol.schemas.json` -> `definitions.CommandExecutionApprovalKind` (`["command","writeStdin"]` | `["humanCommand"]`), and upstream `rust-v0.173.0` `codex-rs/app-server-protocol/schema/typescript/v2/CommandExecutionApprovalKind.ts` (byte-identical to the generated file) together with its Rust definition in `codex-rs/app-server-protocol/src/protocol/v2/item.rs` (`Command`, `HumanCommand`, `WriteStdin`). `"mcpElicitation"` and `"stdin"` are **not** command-approval kinds: MCP elicitations are the separate `mcpServer/elicitation/request` method, and stdin approvals use `"writeStdin"`.
-  - `kind` is `#[serde(default)]` and defaults to `"command"` for older servers. `humanCommand` requires the `requiredHumanApproval` initialize capability (which itself requires `experimentalApi`) and allows only `accept`, `decline`, `cancel`.
+  - `kind` is `#[serde(default)]` and defaults to `"command"` for older servers.
+  - `humanCommand` (managed human command checkpoints) is routed **only** to connections that initialized with both `experimentalApi: true` and `requiredHumanApproval: true` (`codex-rs/app-server/src/request_processors/initialize_processor.rs`); responses from other connections are ignored and the command is rejected when no capable connection exists. Only `accept`, `decline`, and `cancel` are valid (`codex-rs/core/src/tools/approvals.rs`; `codex-rs/core/src/state/turn.rs` replaces any other decision with a denial). CLUE advertises neither capability, so `isCodexCommandApprovalKindSupported` reports `humanCommand` unsupported for CLUE's handshake and `validateCodexCommandApprovalDecision` refuses to answer such a request (`unsupported_approval_kind`).
+  - `writeStdin` offers `accept` and `cancel`; `command` offers `accept`, `acceptForSession` (network amendments only), the amendment variants when proposed, and `cancel`. `codexCommandApprovalDecisionSchemaForKind` selects the valid set per kind.
   - Note: `params.approvalId` is a Codex callback UUID used when multiple zsh-exec-bridge subcommand or stdin approvals share one `itemId`; CLUE keeps its own `clueApprovalId` mapped to the JSON-RPC `id` and tracks `codexApprovalCallbackId` separately.
   - Decision (`CommandExecutionApprovalDecision`): `"accept"` | `"acceptForSession"` | `{ acceptWithExecpolicyAmendment }` | `{ applyNetworkPolicyAmendment }` | `"decline"` | `"cancel"`.
 - **`item/fileChange/requestApproval`:**
-  - Params: `{ threadId, turnId, itemId, startedAtMs, reason?, grantRoot? }`.
+  - Params: required `threadId`, `turnId`, `itemId`, `startedAtMs`; optional/nullable `reason`, `grantRoot`.
   - Decision (`FileChangeApprovalDecision`): `"accept"` | `"acceptForSession"` | `"decline"` | `"cancel"`.
 - **Additional Server Approval / Input Requests:**
   - `item/permissions/requestApproval` (granular permission requests).
@@ -94,16 +102,18 @@ Verified against `ServerRequest.ts`, `v2/CommandExecutionRequestApprovalParams.t
 
 ## 6. Verified Model & Provider Configuration Behavior
 
-Verified against `rust-v0.173.0/codex-rs/core/config.schema.json`, `v2/Config.ts`, `v2/ProviderSettings.ts`, `v2/ModelProviderListResponse.ts`, and `v2/CustomGatewaySettingsParams.ts`:
+Verified against `rust-v0.173.0/codex-rs/core/config.schema.json`, `v2/Config.ts`, `v2/ProviderSettings.ts`, `v2/ModelProviderListResponse.ts`, `v2/CustomGatewaySettingsParams.ts`, and `codex_app_server_protocol.v2.schemas.json` (`ProviderSettings`, `GatewayAuth`, `ProviderSettingsPatch`, `ModelProviderSummary`):
 
 - **`WireApi` Constraint:** `config.schema.json` defines `WireApi` strictly as `enum: ["responses"]` (`/v1/responses`). Legacy `wire_api = "chat"` (OpenAI Chat Completions) is **not supported** in `0.173.0`.
 - **Built-In vs. Custom Providers in `0.173.0`:**
-  - `ProviderSettings` variants: `openai`, `customGateway` (`baseUrl`, `envKey`), `bedrock` (`profile`, `region`), and `gcp` (`projectId`, `location`, `credentialFile`).
+  - `ProviderSettings` variants: `{ type: "openai" }`, `{ type: "customGateway", auth: GatewayAuth }`, `{ type: "bedrock", profile?, region? }`, and `{ type: "gcp", projectId?, location?, credentialFile? }`. A `customGateway` **settings** entry carries only `auth`; `baseUrl` and `envKey` are **not** members of it.
+  - `GatewayAuth`: `{ mode: "none" }` | `{ mode: "environmentVariable", envKey }` | `{ mode: "externallyConfigured", envKey? }`.
+  - `ProviderSettingsPatch` (the `modelProvider/config/write` body; its gateway variant is `CustomGatewaySettingsParams` in the generated TypeScript and exists only there, not in the JSON Schema) is the strict union that carries `providerId`, `name`, `baseUrl`, and `envKey` for `customGateway`; an omitted member is preserved and `null` clears it. `ModelProviderSummary` reports `baseUrl?: string | null`.
   - App Server RPC methods exist for provider management: `modelProvider/list`, `modelProvider/config/write`, `modelProvider/default/set`, `modelProvider/capabilities/read`.
   - `ModelProviderInfo` in `config.toml` (`[model_providers.<id>]`) supports `base_url`, `env_key`, `env_http_headers`, `http_headers`, `query_params`, `wire_api = "responses"`, `requires_openai_auth`, `supports_websockets`, `model_catalog_url`.
 - **Compatibility Implications for CLUE Providers:**
   - **`google/`:** Built-in `gcp` targets Vertex AI via Google ADC (`credential_file` / `GOOGLE_APPLICATION_CREDENTIALS`)—this is **not** Google Gemini Developer API key auth (`generativelanguage.googleapis.com`). Gemini API and Vertex AI compatibility with Codex `0.173.0` remains **Unverified** pending Phase 6 gateway/endpoint testing.
-  - **`nvidia/`:** NVIDIA NIM is not a built-in Codex provider and would require `[model_providers.<id>]` (`customGateway`) with verified `wire_api = "responses"` support or a separately tested compatibility gateway. Remains **Unverified** until Phase 6.
+  - **`nvidia/`:** NVIDIA NIM is not a built-in Codex provider and would require a `[model_providers.<id>]` entry with verified `wire_api = "responses"` support (configured through `modelProvider/config/write` as a `customGateway` provider) or a separately tested compatibility gateway. Remains **Unverified** until Phase 6.
 
 ---
 
@@ -138,13 +148,24 @@ codex app-server generate-json-schema --out protocol/codex/json-schema
 
 - Verified TypeScript reconciliation contracts & Zod runtime validators live in `clue/backend/src/api/codex-protocol.contracts.ts`.
 
+After generation, the handwritten contracts are compared with the generated JSON Schema bundles:
+
+```bash
+npm --prefix clue --workspace=@clue/backend run codex:check-conformance
+```
+
+CI runs both commands in the **"Generate pinned Codex protocol schemas"** step, so any drift between `codex-protocol.contracts.ts` and the pinned schemas fails the build. The comparison model, the mapping manifest, and the deliberately altered negative fixtures are documented in `clue/docs/CODEX_PROTOCOL_CONFORMANCE.md`.
+
 ---
 
 ## 9. Differences Between Existing Architecture Assumptions & Actual `0.173.0` Protocol
 
 | Area | Earlier Phase 4 Assumption | Actual `0.173.0` Protocol Behavior | Reconciled Action |
 | :--- | :--- | :--- | :--- |
-| **`InitializeCapabilities`** | Assumed `{ experimentalApi, optOutNotificationMethods }` sufficient | `capabilities` requires both `experimentalApi: boolean` and `requestAttestation: boolean` | Updated `CodexHandshakeCapabilities` contract in `codex-protocol.contracts.ts`. |
+| **`InitializeCapabilities`** | Assumed `{ experimentalApi, optOutNotificationMethods }` sufficient | `experimentalApi` and `requestAttestation` are optional booleans defaulting to `false`; the object also accepts `requiredHumanApproval`, `explicitGatewayOauth`, `mcpServerOpenaiFormElicitation`, and `extensions` | `codexHandshakeCapabilitiesSchema` is closed and pins `experimentalApi: false`, `requestAttestation: false`; the difference is declared intentional in the conformance manifest. |
+| **JSON-RPC Envelope Tolerance** | Phase 5 contracts rejected unknown envelope fields | Pinned envelope structs do not deny unknown fields; `JSONRPCMessage` is untagged with order Request, Notification, Response, Error; `id` is `string \| i64`; `result` is required but may be `null` | Envelope split into request/notification/response/error variants that preserve unknown members; variant order is checked by the conformance manifest. |
+| **Thread Lineage Fields** | `forkedFromId` / `parentThreadId` assumed always present | Generated `Thread` schema requires only `id` and `sessionId`; lineage fields are `string \| null` and may be absent | `codexThreadIdentityWireSchema` makes them optional and nullable and preserves the remaining `Thread` members. |
+| **Approval Params Requiredness** | `kind` and `environmentId` assumed required | Generated schema requires only `threadId`, `turnId`, `itemId`, `startedAtMs`; `kind` defaults to `"command"` and `environmentId` to `null` | Approval param contracts apply the same defaults and preserve unmodelled optional members. |
 | **`InitializeResponse`** | Mentioned `userAgent` and capabilities metadata | Returns `{ userAgent, codexHome, platformFamily, platformOs }` (`codexHome` is host path) | Explicitly keep `codexHome` backend-internal; never leak to `@clue/shared`. |
 | **File Change Streaming** | Referenced `item/fileChange/outputDelta` | `item/fileChange/outputDelta` is **deprecated & no longer emitted**; replaced by `item/fileChange/patchUpdated` | Documented replacement; Phase 7 `EventMapper` will consume `item/fileChange/patchUpdated`. |
 | **Turn Status Enum** | Used mixed conceptual statuses | Wire `TurnStatus` is `"completed" | "interrupted" | "failed" | "inProgress"` | Added `codexTurnStatusWireSchema` matching exact camelCase `"inProgress"`. |
@@ -161,4 +182,13 @@ codex app-server generate-json-schema --out protocol/codex/json-schema
 
 1. **Live `OPENAI_API_KEY` vs. `CODEX_API_KEY` vs. `$CODEX_HOME/auth.json` Precedence:** Requires live execution check with `codex app-server` / `--print-startup-config` under isolated `$CODEX_HOME` in Phase 7 before production credential wiring.
 2. **Google Gemini / Vertex AI / NVIDIA NIM Live Wire Compatibility:** Requires Phase 6 verification of whether Google Vertex AI (`gcp` / ADC), Google Gemini endpoints, or NVIDIA NIM endpoints satisfy Codex `0.173.0`'s `/v1/responses` contract or require a separately tested compatibility gateway.
-3. **`thread/fork` Live `sessionId` Persistence & Overload `-32001` Timing:** Requires Phase 7 process integration testing against the pinned binary.
+3. **`thread/fork` Live `sessionId` Persistence & Overload `-32001` Timing:** The wire shapes and the `-32001` emission sites are verified from the pinned source (§4) and enforced by the conformance check; live `sessionId` persistence across process restarts and the timing of `-32001` under load still require Phase 7 process integration testing against the pinned binary.
+
+---
+
+## 11. Phase 5.5 — Conformance Closure
+
+- **Conformance gate:** `clue/backend/src/protocol/` compares every mapped contract with the generated JSON Schema of the pinned CLI. A mapping passes only when every structural difference is declared intentional in `codex-conformance-manifest.ts` and no declaration is stale. CI runs it immediately after schema generation; `backend/src/tests/codex-conformance.test.ts` additionally proves that deliberately altered copies of the generated artifacts fail.
+- **Contract corrections:** tolerant JSON-RPC envelope variants (`codexJsonRpcRequestSchema`, `codexJsonRpcNotificationSchema`, `codexJsonRpcResponseSchema`, `codexJsonRpcErrorSchema`), `CODEX_JSON_RPC_ERROR_CODES`, the `initialize` handshake schemas, optional thread lineage fields, defaulting approval params, and per-kind approval decision validation.
+- **Documentation corrections:** handshake capabilities (§3), overload semantics (§4), approval requiredness and `humanCommand` routing (§5), `ProviderSettings` vs. `ProviderSettingsPatch` (§6), and the unverified ledger (§10).
+- **Still deferred:** live runtime verification (§10 items 1–3).

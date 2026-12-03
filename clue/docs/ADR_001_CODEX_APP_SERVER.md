@@ -4,7 +4,7 @@
 - **Date:** 2026-12-02
 - **Scope:** `@clue/backend` orchestration subsystem (`backend/src/services/orchestration/codex/`)
 - **Supersedes:** None
-- **Related:** `CODEX_INTEGRATION_ARCHITECTURE.md`, `ARCHITECTURE.md`, `BACKEND_CORE.md`
+- **Related:** `CODEX_INTEGRATION_ARCHITECTURE.md`, `CODEX_PROTOCOL_VERIFICATION.md`, `CODEX_PROTOCOL_CONFORMANCE.md`, `ARCHITECTURE.md`, `BACKEND_CORE.md`
 
 ---
 
@@ -31,7 +31,7 @@ We evaluated three integration mechanisms provided in the official OpenAI Codex 
   - Fine-grained streaming (`item/started`, `item/completed`, `item/agentMessage/delta`, `item/commandExecution/outputDelta`, `item/fileChange/outputDelta`, `item/reasoning/*`, `item/plan/delta`).
   - **Bidirectional server-originated requests** (`item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, `item/tool/requestUserInput`) that pause execution mid-turn until CLUE returns a policy-checked user decision (`accept`, `acceptForSession`, `decline`, `cancel`).
   - Built-in schema generation (`codex app-server generate-ts` and `generate-json-schema`) for exact version-locked protocol validation.
-  - Explicit capability gating (`capabilities.experimentalApi`, `optOutNotificationMethods`).
+  - Explicit capability gating (`capabilities.experimentalApi`, `capabilities.requestAttestation`, `optOutNotificationMethods`).
 
 ### Option B: `@openai/codex-sdk`
 - **Mechanism:** Wraps the `@openai/codex` CLI binary and primarily executes turns via `codex exec --experimental-json`.
@@ -71,7 +71,7 @@ We evaluated three integration mechanisms provided in the official OpenAI Codex 
    - Exact credential precedence (`OPENAI_API_KEY`, `CODEX_API_KEY`, `$CODEX_HOME/auth.json`) must be verified against the pinned Phase 5 `codex app-server` binary before runtime auth implementation.
 3. **Custom CLUE Tools (Standard MCP Registration, No Experimental Dynamic Tools):**
    - Custom CLUE tools are exposed via **standard MCP server registration (`mcp_servers` in isolated `$CODEX_HOME/config.toml`)**, surfaced through Codex's stable `mcpToolCall` lifecycle.
-   - `capabilities.experimentalApi` remains `false` and dynamic tool injection (`item/tool/call`) stays disabled.
+   - `capabilities.experimentalApi` and `capabilities.requestAttestation` remain `false`, `requiredHumanApproval` is never advertised, and dynamic tool injection (`item/tool/call`) stays disabled.
    - Every MCP invocation must authenticate via scoped per-user/per-process credentials (`bearer_token_env_var` / `env_http_headers` or scoped `stdio` environment) and pass CLUE-side authorization and policy checks.
 4. **Codex Identity Mapping (Strict 4-ID Separation):**
    - CLUE's persistence and session model explicitly separates **CLUE session ID** (`clueSessionId`), **Codex thread ID** (`codexThreadId` / `thread.id`), **Codex session ID** (`codexSessionId` / `thread.sessionId`), and **Codex turn ID** (`codexTurnId` / `turn.id`).
@@ -84,7 +84,7 @@ We evaluated three integration mechanisms provided in the official OpenAI Codex 
 1. **First-Class Bidirectional Approvals:** CLUE owns security enforcement and user-facing approval presentation. Only `codex app-server` provides native server-originated JSON-RPC approval requests (`item/commandExecution/requestApproval`, `item/fileChange/requestApproval`) that suspend Codex execution while CLUE validates ownership and prompts the user.
 2. **Thread & Turn Statefulness:** Rich multi-turn sessions require `thread/start`, `thread/resume`, `thread/fork`, `thread/read`, and `turn/interrupt`, all of which are native to `app-server`.
 3. **Granular Observability:** Typed `item/started`, `item/*/delta`, and `item/completed` notifications map cleanly onto CLUE's `EventBus` and future WebSocket/SSE frontend streams without scraping unstructured stdout.
-4. **Protocol Safety & Pinning:** Using `codex app-server generate-json-schema` / `generate-ts` against a pinned `@openai/codex` version prevents silent schema drift and keeps `experimentalApi` features disabled (`false`) by default.
+4. **Protocol Safety & Pinning:** Using `codex app-server generate-json-schema` / `generate-ts` against a pinned `@openai/codex` version prevents silent schema drift and keeps `experimentalApi` features disabled (`false`) by default. The `codex:check-conformance` gate compares the handwritten contracts with the generated schemas in CI.
 5. **Process, Credential & Tool Boundary Control:** Spawning `codex app-server` per user with isolated `CODEX_HOME`, backend-injected platform API credentials, and standard `mcp_servers` wiring keeps state isolated, eliminates client credential leakage, and relies exclusively on stable MCP contracts (`mcpToolCall`) rather than experimental RPCs.
 
 ---
@@ -98,7 +98,7 @@ We evaluated three integration mechanisms provided in the official OpenAI Codex 
 - Clear multi-user application-state isolation, deterministic cost attribution, and stable MCP tool extensibility without experimental protocol lock-in.
 
 ### Negative / Mitigations
-- **Process Management & Resource Overhead:** One process per active user increases memory/FD usage and requires lifecycle coordination, bounded queues (`-32001` overload errors), and JSON-RPC correlation. *Mitigation:* `ProcessPool` enforces global and per-user process/turn limits, idle TTL eviction (`suspended` state with persisted thread IDs), and per-user resource accounting.
+- **Process Management & Resource Overhead:** One process per active user increases memory/FD usage and requires lifecycle coordination, bounded queues (`-32001` overload errors, verified in the pinned source as a pre-handler rejection with `data: null` and no protocol-level retry semantics), and JSON-RPC correlation. *Mitigation:* `ProcessPool` enforces global and per-user process/turn limits, idle TTL eviction (`suspended` state with persisted thread IDs), and per-user resource accounting.
 - **OS-Level Security Gap in Single-Host Mode:** `CODEX_HOME` isolation alone does not protect against kernel, filesystem, or local process escapes if untrusted commands execute outside strict sandboxing. *Mitigation:* Enforce CLUE workspace path/sandbox policies for initial single-host deployments and require OS UID / container / microVM + network egress isolation for multi-tenant production environments.
-- **Wire Protocol & Auth Precedence Evolution:** Codex CLI updates may alter `app-server` env precedence or experimental fields. *Mitigation:* Pin `@openai/codex` version, keep `experimentalApi: false`, run `codex app-server generate-json-schema` in CI, and verify exact `OPENAI_API_KEY` / `CODEX_API_KEY` / `auth.json` precedence on the pinned Phase 5 binary.
+- **Wire Protocol & Auth Precedence Evolution:** Codex CLI updates may alter `app-server` env precedence or experimental fields. *Mitigation:* Pin `@openai/codex` version, keep `experimentalApi: false`, run `codex app-server generate-json-schema` plus the `codex:check-conformance` gate in CI, and verify exact `OPENAI_API_KEY` / `CODEX_API_KEY` / `auth.json` precedence on the pinned Phase 5 binary.
 - **Forked Thread Lineage Complexity:** `thread.id` changes on `thread/fork` while `thread.sessionId` tracks root session lineage. *Mitigation:* Persist `clueSessionId`, `codexThreadId`, `codexSessionId`, and `codexTurnId` as distinct opaque fields in CLUE's session store.

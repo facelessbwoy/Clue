@@ -122,7 +122,7 @@ CLUE designates OpenAI Codex as its **exclusive AI agent orchestration engine**:
 * **Codex Ownership**: Planning, agent reasoning loops, tool invocation decisions, step coordination, and response synthesis.
 * **CLUE Core Ownership**: Application hosting, security validation, tool discovery via ModuleRegistry, event logging, and state storage.
 * **Strict Architectural Boundary (`api/index.ts`)**:
-  * Provides `CodexAgentContract`, `AgentExecutionRequest`, and `AgentExecutionEvent`.
+  * Exposes `CodexOrchestratorPort` and the shared agent contracts. The backend-internal Codex wire contracts (`src/api/codex-protocol.contracts.ts`, `src/api/provider-compatibility.contracts.ts`) and the protocol conformance tooling (`src/protocol/`) are never re-exported from `@clue/backend`.
   * Prohibits alternative LLM reasoning engines, fallback planners, or homemade agent loops.
 
 ---

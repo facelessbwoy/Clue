@@ -161,6 +161,7 @@ frontend/src/
   - Verify `[model_providers.*]` (`wire_api`, `base_url`, `env_key`, headers) in isolated `$CODEX_HOME/config.toml`.
   - Verify `thread/start`, `thread/resume`, `thread/fork` (`thread.id` vs `thread.sessionId` lineage fields), `turn/start`, `turn/interrupt`, and approval payloads.
   - Define provider-to-Codex compatibility contracts and reconcile `clue/backend/src/api/index.ts` plus `@clue/shared` agent contracts (`clueSessionId`, `ApprovalDecision`, sanitized events).
+  - **Phase 5.5 (complete):** Compare the handwritten Codex wire contracts with the generated JSON Schema of the pinned CLI in CI (`codex:check-conformance`, `docs/CODEX_PROTOCOL_CONFORMANCE.md`), and correct the Phase 5 report and architecture documents against the pinned source.
 - **Exit Criteria:**
   - Pinned binary compatibility report checked in; generated wire schemas integrated into CI check.
   - Reconciled `@clue/shared` schemas and `CodexOrchestratorPort` / provider compatibility contracts compile cleanly with passing boundary and schema unit tests.
@@ -179,7 +180,7 @@ frontend/src/
 ### Phase 7 — Codex App Server Runtime
 - **Goal:** Implement the complete `codex app-server` supervision and orchestration module (`backend/src/services/orchestration/codex/`) wired into Phase 3's DI/module lifecycle.
 - **Responsibilities:**
-  - Implement `StdioJsonlTransport`, bidirectional `JsonRpcClient` (`-32001` overload backoff, timeouts, request/notification routing), and `HandshakeStateMachine` (`experimentalApi: false`).
+  - Implement `StdioJsonlTransport`, bidirectional `JsonRpcClient` (`-32001` overload handling—bounded backoff only for safe/pre-execution requests, timeouts, request/notification routing), and `HandshakeStateMachine` (`experimentalApi: false`, `requestAttestation: false`).
   - Implement `ProcessManager` (isolated per-user `CODEX_HOME`, env allowlist with platform API key & generated `config.toml`, `SIGTERM` -> `SIGKILL`) and `ProcessPool` (1 process per user, global/per-user quotas, idle TTL reaper, resource accounting).
   - Implement `ThreadCoordinator` (4-ID mapping, workspace ACL separation, `thread/fork`), `TurnCoordinator` (interrupt, late-delta deduplication, usage metering), `ApprovalCoordinator` (ownership + policy ceiling), `EventMapper`, and `ErrorTranslator`.
   - Register `CodexModule` via `IClueModule` cleanly into `ModuleManager` and `ShutdownManager`.
@@ -256,7 +257,7 @@ frontend/src/
 - [x] **Phase 2:** Workspace Boundaries & Shared Contract Foundation
 - [x] **Phase 3:** Backend Application Core (+ Lifecycle & Rollback Hardening)
 - [x] **Phase 4 / 4.1:** Codex Integration Architecture & Resolved Decisions
-- [ ] **Phase 5:** Codex Protocol Verification & Contract Reconciliation
+- [ ] **Phase 5:** Codex Protocol Verification & Contract Reconciliation (Phase 5.5 conformance gate and documentation corrections complete; live auth-precedence and provider wire checks remain)
 - [ ] **Phase 6:** Plug-and-Play Provider Platform
 - [ ] **Phase 7:** Codex App Server Runtime
 - [ ] **Phase 8:** Persistence & Identity Infrastructure
@@ -273,8 +274,8 @@ frontend/src/
 
 | Decision Area | Target Phase | Current Status & Verification Requirement |
 | :--- | :--- | :--- |
-| Pinned `@openai/codex` wire schemas & `OPENAI_API_KEY` vs. `auth.json` precedence | Phase 5 | **Unverified against pinned binary.** Must run `codex app-server generate-json-schema` and test auth behavior directly on the pinned CLI release. |
-| Exact `thread/fork` `thread.id` vs. `thread.sessionId` wire payload | Phase 5 | **Unverified on pinned binary.** Must confirm exact schema before finalizing `ThreadCoordinator` persistence fields. |
+| Pinned `@openai/codex` wire schemas & `OPENAI_API_KEY` vs. `auth.json` precedence | Phase 5 / Phase 7 | **Wire schemas verified** against the pinned `0.173.0` artifacts and enforced by the `codex:check-conformance` gate. **Auth precedence unverified:** must be tested live on the pinned CLI release before production credential wiring. |
+| Exact `thread/fork` `thread.id` vs. `thread.sessionId` wire payload | Phase 5 / Phase 7 | **Schema verified** (generated `Thread`: required `id`, `sessionId`; nullable, optional `forkedFromId`, `parentThreadId`). **Live persistence across process restarts unverified** until Phase 7 integration tests. |
 | Google Gemini, Vertex AI & NVIDIA NIM compatibility with Codex `wire_api = "responses"` | Phases 5 & 6 | **Unverified.** Must test whether direct Responses API support exists or whether a separately tested compatibility gateway is required; providers failing verification stay blocked from Codex orchestration. |
 | Persistent database technology & migration runner | Phase 8 | **Unverified.** Selection deferred to Phase 8 architecture decision (behind backend persistence ports and `infrastructure/`). |
 | Frontend UI framework, state store & component library stack | Phase 10 | **Unverified.** Intentionally deferred to Phase 10 so architecture docs remain framework-agnostic. |

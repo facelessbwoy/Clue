@@ -180,8 +180,22 @@ describe('Codex app-server JSONL client', () => {
 
     await assert.rejects(
       client.request('thread/start', {}),
+      (error: unknown) => error instanceof CodexAppServerTransportError && error.kind === 'not_started'
+    );
+  });
+
+  it('rejects pending requests when the app-server process exits', async () => {
+    const child = new FakeCodexProcess();
+    const client = createClient(child);
+    await client.start();
+
+    const pending = client.request('simulate/no-response', {}, { timeoutMs: 500 });
+    child.kill('SIGTERM');
+    await assert.rejects(
+      pending,
       (error: unknown) => error instanceof CodexAppServerTransportError && error.kind === 'closed'
     );
+    await client.stop();
   });
 
   it('times out an unanswered request without leaving it pending', async () => {

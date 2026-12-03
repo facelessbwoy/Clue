@@ -204,6 +204,8 @@ export class CodexAppServerClient {
         }
       );
       this.child = child;
+      // Drain stderr without forwarding provider or credential-bearing diagnostics to logs.
+      child.stderr.resume();
 
       child.on('error', () => {
         this.fail(new CodexAppServerTransportError('process', 'Codex app-server process failed.'));
@@ -271,6 +273,9 @@ export class CodexAppServerClient {
     const id = this.nextRequestId++;
     const message = params === undefined ? { id, method } : { id, method, params };
     const timeoutMs = options.timeoutMs ?? this.requestTimeoutMs;
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) {
+      throw new CodexAppServerTransportError('invalid_configuration', 'Invalid Codex request timeout.');
+    }
 
     return new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -312,7 +317,10 @@ export class CodexAppServerClient {
   }
 
   private assertWritable(): void {
-    if (!this.child || this.processClosed || this.failed || this.child.stdin.destroyed || this.child.stdin.writableEnded) {
+    if (!this.child) {
+      throw new CodexAppServerTransportError('not_started', 'Codex app-server process has not started.');
+    }
+    if (this.processClosed || this.failed || this.child.stdin.destroyed || this.child.stdin.writableEnded) {
       throw new CodexAppServerTransportError('closed', 'Codex app-server connection is not available.');
     }
   }
@@ -457,11 +465,15 @@ export class CodexAppServerClient {
       if (!this.processClosed) child.kill('SIGKILL');
     }, gracefulShutdownMs + 1_000);
 
+    let fallbackTimer: NodeJS.Timeout | undefined;
     await Promise.race([
       closed,
-      new Promise<void>((resolve) => setTimeout(resolve, gracefulShutdownMs + 2_000)),
+      new Promise<void>((resolve) => {
+        fallbackTimer = setTimeout(resolve, gracefulShutdownMs + 2_000);
+      }),
     ]);
 
+    if (fallbackTimer) clearTimeout(fallbackTimer);
     clearTimeout(terminateTimer);
     clearTimeout(forceTimer);
     if (!this.processClosed) child.kill('SIGKILL');

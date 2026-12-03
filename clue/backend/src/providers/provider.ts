@@ -17,6 +17,8 @@ export interface ProviderOperationContext { readonly correlationId?: string | un
 /** A provider implementation: no request format, API vendor, or orchestration assumptions. */
 export interface IProvider {
   readonly metadata: ProviderMetadata;
+  /** Optional backend-only OpenAI Responses adapter used by Codex through a local gateway. */
+  codexResponses?(request: unknown, signal?: AbortSignal): Promise<Record<string, unknown>>;
   validateConfig(config: ProviderConfiguration): ProviderConfigurationValidation;
   initialize(config: ProviderConfiguration, context: ProviderContext): Promise<void>;
   dispose(): Promise<void>;

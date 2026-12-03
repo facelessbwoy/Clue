@@ -3,6 +3,10 @@ name: NVIDIA NIM
 version: 0.1.0
 description: NVIDIA hosted NIM API
 entry: ./base.js
+configEnv:
+  - NVIDIA_NIM_API_KEY
+  - NVIDIA_NIM_BASE_URL
+  - NVIDIA_NIM_MODEL_OPTIONS
 capabilities: {}
 authentication:
   type: apiKey

@@ -4,7 +4,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { NoOpLogger, type ILogger } from '../core/logging/logger.js';
 import { ProviderError, normalizeProviderError, type ProviderErrorAdapter } from './errors.js';
-import { parseProviderManifest, providerMetadataFromManifest, type ProviderManifest } from './manifest.js';
+import { parseProviderManifest, providerEnvironmentFromManifest, providerMetadataFromManifest, type ProviderManifest } from './manifest.js';
 import { type IProvider, type ProviderLoader, type ProviderModule, type ProviderOperationContext } from './provider.js';
 import { InMemoryProviderRegistry } from './registry.js';
 import { providerModelSchema, type ProviderMetadata, type ProviderChatRequest, type ProviderChatStreamEvent } from './types.js';
@@ -174,7 +174,7 @@ export class ProviderRuntime implements ProviderLoader {
         throw new Error('invalid provider');
       }
       implementation = candidate;
-      const config = await (module as ProviderModule).resolveConfig(Object.freeze({ ...this.#env }));
+      const config = await (module as ProviderModule).resolveConfig(providerEnvironmentFromManifest(this.#env, manifest));
       if (!config || typeof config !== 'object' || Array.isArray(config)) throw new ProviderError({ kind: 'invalid_configuration', providerId: id });
       const validation = implementation.validateConfig(config);
       if (!validation || validation.ok !== true) throw new ProviderError({ kind: 'invalid_configuration', providerId: id, ...(validation?.reason === 'missing_credentials' ? { field: 'credentials' as const } : {}) });

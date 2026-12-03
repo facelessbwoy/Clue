@@ -32,6 +32,9 @@ export const providerManifestSchema = z.object({
   description: z.string().trim().min(1).optional(),
   logo: logoSchema.optional(),
   entry: localPath,
+  /** Only these environment variables are visible to this provider's config resolver. */
+  configEnv: z.array(z.string().regex(/^[A-Z_][A-Z0-9_]*$/)).max(64)
+    .refine((keys) => new Set(keys).size === keys.length, 'Environment keys must be unique').optional(),
   capabilities: modelCapabilitiesSchema,
   authentication: z.object({
     type: z.enum(['none', 'apiKey', 'oauth2', 'custom']),
@@ -87,4 +90,17 @@ export function providerMetadataFromManifest(manifest: ProviderManifest): Provid
   const { id, name, version, description, logo, capabilities, authentication } = manifest;
   return { id, name, version, ...(description !== undefined ? { description } : {}),
     ...(logo !== undefined ? { logo } : {}), capabilities, authentication };
+}
+
+/** Return only manifest-authorized environment values to one provider package. */
+export function providerEnvironmentFromManifest(
+  source: Readonly<NodeJS.ProcessEnv>,
+  provider: Pick<ProviderManifest, 'configEnv'>
+): Readonly<NodeJS.ProcessEnv> {
+  const selected: NodeJS.ProcessEnv = {};
+  for (const key of provider.configEnv ?? []) {
+    const value = source[key];
+    if (value !== undefined) selected[key] = value;
+  }
+  return Object.freeze(selected);
 }

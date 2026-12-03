@@ -2,6 +2,8 @@ id: acme
 name: Acme Example
 version: 1.0.0
 entry: ./base.js
+configEnv:
+  - ACME_API_KEY
 logo:
   type: asset
   value: ./assets/logo.svg

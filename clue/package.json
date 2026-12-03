@@ -11,8 +11,8 @@
   ],
   "scripts": {
     "dev": "tsx index.ts",
-    "build": "tsc -b",
-    "type-check": "tsc -b",
+    "build": "npm run build --workspace=@clue/shared && npm run build --workspace=@clue/backend && npm run build --workspace=@clue/frontend",
+    "type-check": "npm run type-check --workspace=@clue/shared && npm run type-check --workspace=@clue/backend && npm run type-check --workspace=@clue/frontend",
     "test": "node --test 'tests/**/*.test.ts' 'backend/dist/tests/**/*.test.js'",
     "clean": "rm -rf dist shared/dist backend/dist frontend/dist tsconfig.tsbuildinfo shared/tsconfig.tsbuildinfo backend/tsconfig.tsbuildinfo frontend/tsconfig.tsbuildinfo"
   },

@@ -27,14 +27,9 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "rootDir": "./src",
-    "outDir": "./dist",
-    "paths": {
-      "@clue/shared": ["../shared/dist/index.d.ts"]
-    }
+    "outDir": "./dist"
   },
-  "references": [
-    { "path": "../shared" }
-  ],
+  "references": [{ "path": "../shared" }],
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist"]
 }

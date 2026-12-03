@@ -100,7 +100,7 @@ describe('Codex NVIDIA Responses gateway', () => {
 
   it('emits Responses SSE lifecycle events and rejects model or token mismatches', async () => {
     globalThis.fetch = (async () => nimResponse({
-      choices: [{ message: { role: 'assistant', content: 'NIM response' } }],
+      choices: [{ message: { role: 'assistant', content: 'NIM response', tool_calls: [{ id: 'call_stream', type: 'function', function: { name: 'inspect', arguments: '{"target":"workspace"}' } }] } }],
       usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 },
     })) as typeof fetch;
     const runtime = new ProviderRuntime({ env: { NVIDIA_NIM_API_KEY: key } });
@@ -128,6 +128,8 @@ describe('Codex NVIDIA Responses gateway', () => {
       const events = await streamed.text();
       assert.match(events, /event: response.created/);
       assert.match(events, /event: response.output_text.delta/);
+      assert.match(events, /event: response.function_call_arguments.delta/);
+      assert.match(events, /event: response.function_call_arguments.done/);
       assert.match(events, /event: response.completed/);
       assert.equal(events.includes(key), false);
       lease.dispose();

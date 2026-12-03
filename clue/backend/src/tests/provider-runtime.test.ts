@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, writeFileSync, symlinkSync, rmSync, existsSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, symlinkSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,6 +53,155 @@ describe('Provider runtime', () => {
       await assert.rejects(provider.listModels(), ProviderError);
       await runtime.dispose(); await runtime.dispose();
     } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('confines direct loads to immediate provider directories under the configured root', async () => {
+    const root = temp();
+    const outside = temp();
+    try {
+      const valid = copyAcme(root);
+      const external = copyAcme(outside);
+      const nestedRoot = join(root, 'nested');
+      mkdirSync(nestedRoot);
+      const nested = copyAcme(nestedRoot);
+      const escapingLink = join(root, 'escape');
+      symlinkSync(external, escapingLink, 'dir');
+      const nestedLink = join(root, 'nested-link');
+      symlinkSync(nested, nestedLink, 'dir');
+      const runtime = new ProviderRuntime({ directory: root, env: { ACME_API_KEY: secret } });
+
+      for (const rejected of [external, escapingLink, nested, nestedLink, root, join(root, 'missing')]) {
+        await assert.rejects(runtime.load(rejected), (error: unknown) => {
+          assert.ok(error instanceof ProviderError);
+          const serialized = JSON.stringify(error.toSerializable());
+          assert.equal(serialized.includes(root), false);
+          assert.equal(serialized.includes(outside), false);
+          assert.equal('cause' in error.toSerializable(), false);
+          assertSafe(error.toSerializable());
+          return true;
+        });
+      }
+      assert.equal(runtime.listStatuses().length, 0);
+      const provider = await runtime.load(valid);
+      assert.equal(provider.metadata.id, 'acme');
+      assert.equal(runtime.isAvailable('acme'), true);
+      assert.equal(runtime.listStatuses()[0]?.state, 'AVAILABLE');
+      await runtime.dispose();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('applies confinement during discovery with a symlinked configured root', async () => {
+    const root = temp();
+    const outside = temp();
+    try {
+      copyAcme(root);
+      const external = copyAcme(outside);
+      symlinkSync(external, join(root, 'external-provider'), 'dir');
+      const rootAlias = join(outside, 'configured-root');
+      symlinkSync(root, rootAlias, 'dir');
+      const runtime = new ProviderRuntime({ directory: rootAlias, env: { ACME_API_KEY: secret } });
+      await runtime.start();
+      assert.deepEqual(runtime.list().map((provider) => provider.id), ['acme']);
+      assert.equal(runtime.listStatuses().length, 1);
+      assert.equal(runtime.listStatuses()[0]?.state, 'AVAILABLE');
+      await assert.rejects(runtime.load(join(rootAlias, 'external-provider')), ProviderError);
+      assert.equal(runtime.listStatuses()[0]?.state, 'AVAILABLE');
+      await runtime.dispose();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it('deduplicates concurrent loads, including aliases, and disposes exactly once', async () => {
+    const root = temp();
+    const state = globalThis as typeof globalThis & {
+      clueLoadReady?: () => void;
+      clueLoadGate?: Promise<void>;
+      clueInitializeCount?: number;
+      clueDisposeCount?: number;
+    };
+    let ready!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>((resolveStarted) => { ready = resolveStarted; });
+    state.clueLoadReady = ready;
+    state.clueLoadGate = new Promise<void>((resolveGate) => { release = resolveGate; });
+    state.clueInitializeCount = 0;
+    state.clueDisposeCount = 0;
+    try {
+      const directory = copyAcme(root);
+      const alias = join(root, 'alias');
+      symlinkSync(directory, alias, 'dir');
+      writeFileSync(join(directory, 'base.js'), `export const resolveConfig=()=>({}); export function createProvider(metadata){return {metadata, validateConfig(){return {ok:true}}, async initialize(){globalThis.clueInitializeCount++; globalThis.clueLoadReady(); await globalThis.clueLoadGate}, async dispose(){globalThis.clueDisposeCount++}, async listModels(){return []}, async getModel(){}}}`);
+      const runtime = new ProviderRuntime({ directory: root, env: {} });
+      const first = runtime.load(directory);
+      await started;
+      const second = runtime.load(directory);
+      const third = runtime.load(alias);
+      release();
+      const [one, two, three] = await Promise.all([first, second, third]);
+      assert.strictEqual(one, two);
+      assert.strictEqual(one, three);
+      assert.strictEqual(await runtime.load(directory), one);
+      assert.equal(state.clueInitializeCount, 1);
+      assert.equal(runtime.list().length, 1);
+      assert.equal(runtime.isAvailable('acme'), true);
+      assert.equal(runtime.listStatuses().length, 1);
+      assert.equal(runtime.listStatuses()[0]?.state, 'AVAILABLE');
+      await Promise.all([runtime.dispose(), runtime.dispose()]);
+      assert.equal(state.clueDisposeCount, 1);
+      assert.equal(runtime.listStatuses()[0]?.state, 'DISPOSED');
+    } finally {
+      delete state.clueLoadReady;
+      delete state.clueLoadGate;
+      delete state.clueInitializeCount;
+      delete state.clueDisposeCount;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves duplicate-ID protection for concurrently loaded different directories', async () => {
+    const root = temp();
+    const state = globalThis as typeof globalThis & {
+      clueDuplicateReady?: () => void;
+      clueDuplicateGate?: Promise<void>;
+      clueDuplicateDisposals?: number;
+    };
+    let release!: () => void;
+    let bothReady!: () => void;
+    let initialized = 0;
+    const ready = new Promise<void>((done) => { bothReady = done; });
+    state.clueDuplicateReady = () => { if (++initialized === 2) bothReady(); };
+    state.clueDuplicateGate = new Promise<void>((done) => { release = done; });
+    state.clueDuplicateDisposals = 0;
+    try {
+      const first = copyAcme(root, 'first');
+      const second = copyAcme(root, 'second');
+      const implementation = `export const resolveConfig=()=>({}); export function createProvider(metadata){return {metadata, validateConfig(){return {ok:true}}, async initialize(){globalThis.clueDuplicateReady(); await globalThis.clueDuplicateGate}, async dispose(){globalThis.clueDuplicateDisposals++}, async listModels(){return []}, async getModel(){}}}`;
+      writeFileSync(join(first, 'base.js'), implementation);
+      writeFileSync(join(second, 'base.js'), implementation);
+      const runtime = new ProviderRuntime({ directory: root, env: {} });
+      const result = Promise.allSettled([runtime.load(first), runtime.load(second)]);
+      await ready;
+      release();
+      const outcomes = await result;
+      assert.equal(outcomes.filter((outcome) => outcome.status === 'fulfilled').length, 1);
+      assert.equal(outcomes.filter((outcome) => outcome.status === 'rejected').length, 1);
+      assert.equal(runtime.list().length, 1);
+      assert.equal(runtime.isAvailable('acme'), true);
+      assert.deepEqual(runtime.listStatuses().map((status) => status.state).sort(), ['AVAILABLE', 'FAILED']);
+      assert.equal(state.clueDuplicateDisposals, 1);
+      await runtime.dispose();
+      assert.equal(state.clueDuplicateDisposals, 2);
+    } finally {
+      delete state.clueDuplicateReady;
+      delete state.clueDuplicateGate;
+      delete state.clueDuplicateDisposals;
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('isolates malformed manifests, invalid exports, duplicates and missing credentials', async () => {

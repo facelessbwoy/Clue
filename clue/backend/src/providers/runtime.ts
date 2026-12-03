@@ -1,5 +1,5 @@
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { NoOpLogger, type ILogger } from '../core/logging/logger.js';
@@ -49,6 +49,7 @@ export class ProviderRuntime implements ProviderLoader {
   private disposePromise?: Promise<void> | undefined;
   private closed = false;
   private readonly pendingLoads = new Set<Promise<IProvider>>();
+  private readonly loadsByDirectory = new Map<string, Promise<IProvider>>();
 
   constructor(options: ProviderRuntimeOptions = {}) {
     this.directory = resolve(options.directory ?? DEFAULT_PROVIDER_DIRECTORY);
@@ -95,15 +96,50 @@ export class ProviderRuntime implements ProviderLoader {
     }
   }
   load(directory: string): Promise<IProvider> {
-    const task = this.loadOne(directory);
+    const task = this.loadConfined(directory);
     this.pendingLoads.add(task);
     void task.then(() => this.pendingLoads.delete(task), () => this.pendingLoads.delete(task));
     return task;
   }
+  private async loadConfined(directory: string): Promise<IProvider> {
+    if (this.closed) throw new ProviderError({ kind: 'unavailable' });
+    let providerDirectory: string;
+    try {
+      const requested = resolve(directory);
+      const root = await realpath(this.directory);
+      // Require both the requested path and its resolved target to be immediate children.
+      // The canonical root is also accepted when the configured root is itself a symlink.
+      if (dirname(requested) !== this.directory && dirname(requested) !== root) {
+        throw new Error('invalid provider directory');
+      }
+      providerDirectory = await realpath(requested);
+      if (dirname(providerDirectory) !== root || !(await stat(providerDirectory)).isDirectory()) {
+        throw new Error('invalid provider directory');
+      }
+    } catch {
+      // Neither filesystem paths nor native errors cross the provider boundary.
+      throw new ProviderError({ kind: 'invalid_configuration' });
+    }
+    if (this.closed) throw new ProviderError({ kind: 'unavailable' });
+
+    // Canonical paths also deduplicate aliases resolving to the same provider directory.
+    const pending = this.loadsByDirectory.get(providerDirectory);
+    if (pending) return pending;
+    const task = this.loadOne(providerDirectory);
+    this.loadsByDirectory.set(providerDirectory, task);
+    void task.then(
+      () => this.loadsByDirectory.delete(providerDirectory),
+      () => this.loadsByDirectory.delete(providerDirectory)
+    );
+    return task;
+  }
   private async loadOne(directory: string): Promise<IProvider> {
     if (this.closed) throw new ProviderError({ kind: 'unavailable' });
-    directory = resolve(directory);
     const existing = this.statuses.get(directory);
+    if (existing?.state === 'AVAILABLE' && existing.id) {
+      const provider = this.registry.get(existing.id);
+      if (provider) return provider;
+    }
     if (existing && existing.state !== 'DISPOSED') throw new ProviderError({ kind: 'invalid_configuration' });
     this.state(directory, 'DISCOVERED');
     let id: string | undefined;

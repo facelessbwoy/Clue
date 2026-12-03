@@ -21,8 +21,8 @@ import type {
   UUID,
 } from '@clue/shared';
 
-export * from './codex-protocol.contracts.js';
-export * from './provider-compatibility.contracts.js';
+// Codex wire contracts and provider compatibility descriptors remain backend-internal.
+// Import them directly from their modules; do not expose them through @clue/backend.
 
 /** Authenticated backend execution principal (never sourced blindly from client claims) */
 export interface ExecutionPrincipal {

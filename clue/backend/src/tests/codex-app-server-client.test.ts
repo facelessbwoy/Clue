@@ -17,7 +17,7 @@ class FakeCodexProcess extends EventEmitter {
   private closed = false;
   readonly received: Record<string, unknown>[] = [];
 
-  constructor() {
+  constructor(private readonly ignoreShutdown = false) {
     super();
     this.stdin.on('data', (chunk: Buffer) => {
       this.input += chunk.toString('utf8');
@@ -28,7 +28,7 @@ class FakeCodexProcess extends EventEmitter {
         if (line) this.handle(JSON.parse(line) as Record<string, unknown>);
       }
     });
-    this.stdin.on('finish', () => this.close(0, null));
+    this.stdin.on('finish', () => { if (!this.ignoreShutdown) this.close(0, null); });
   }
 
   private handle(message: Record<string, unknown>): void {
@@ -73,7 +73,7 @@ class FakeCodexProcess extends EventEmitter {
   }
 
   kill(signal: NodeJS.Signals = 'SIGTERM'): boolean {
-    this.close(null, signal);
+    if (!this.ignoreShutdown) this.close(null, signal);
     return true;
   }
 
@@ -193,6 +193,16 @@ describe('Codex app-server JSONL client', () => {
     assert.equal(JSON.stringify(response).includes('private handler detail'), false);
 
     await client.stop();
+  });
+
+  it('rejects shutdown when the child never confirms process exit', async () => {
+    const child = new FakeCodexProcess(true);
+    const client = createClient(child);
+    await client.start();
+
+    await assert.rejects(client.stop(0), (error: unknown) =>
+      error instanceof CodexAppServerTransportError && error.kind === 'shutdown_timeout'
+    );
   });
 
   it('rejects invalid shutdown timeout values', async () => {

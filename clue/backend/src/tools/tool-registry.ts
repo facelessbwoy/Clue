@@ -17,6 +17,7 @@ export interface ToolDefinition<I = unknown, O = unknown> {
   readonly description: string;
   readonly risk: z.infer<typeof toolRiskSchema>;
   readonly inputSchema: z.ZodType<I>;
+  readonly inputJsonSchema: Readonly<Record<string, unknown>>;
   readonly execute: (input: I, context: ToolExecutionContext) => Promise<O>;
 }
 export interface ToolDescriptor {
@@ -39,7 +40,7 @@ export class ToolRegistry {
   list(): readonly ToolDescriptor[] {
     return [...this.tools.values()].sort((a, b) => a.id.localeCompare(b.id)).map((tool) => ({
       id: tool.id, version: tool.version, description: tool.description, risk: tool.risk,
-      inputSchema: tool.inputSchema.toJSONSchema(),
+      inputSchema: tool.inputJsonSchema,
     }));
   }
   get(id: string): ToolDefinition | undefined { return this.tools.get(id); }

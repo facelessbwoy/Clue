@@ -102,3 +102,8 @@ export * from './api/index.js';
 
 // Provider contract (not provider implementations or Codex wire contracts).
 export * from './providers/index.js';
+
+// Backend platform extensions (internal implementations; no Codex wire types are re-exported).
+export * from './prompts/prompt-system.js';
+export * from './persistence/jsonl-journal.js';
+export * from './tools/tool-registry.js';
